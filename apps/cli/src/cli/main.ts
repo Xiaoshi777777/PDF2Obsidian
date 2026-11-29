@@ -8,12 +8,12 @@ const program = new Command();
 
 program
   .name('pdf2obsidian')
-  .description('Import a PDF into Obsidian using MinerU and DeepSeek translation.')
+  .description('Import a PDF into Obsidian with MinerU parsing, bilingual PDF pairing, and Chinese reading assets.')
   .version('0.1.0');
 
 program
   .command('import')
-  .argument('<source>', '本地 PDF 路径、arXiv ID、DOI 或 PDF URL')
+  .argument('<source>', '本地 PDF 路径')
   .option('-c, --config <path>', 'Path to config yaml', 'pdf2obsidian.config.yaml')
   .action(wrapAction(async (source: string, options: { config: string }) => {
     const config = await loadConfig(resolve(options.config));
