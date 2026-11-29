@@ -126,6 +126,35 @@ export async function enrichPaperMetadata(input: {
   };
 }
 
+/**
+ * 把 EasyScholar 的中文库字段整理成一行「中文收录」，如「北大核心；CSSCI；CSCD核心库；科技核心」。
+ * 只取全国性收录目录；高校自定目录（hhu/sjtu/fdu 等）与 ESI/EI 不是一回事，不纳入。
+ * 中文期刊没有影响因子/中科院分区（JCR 与中科院分区表只覆盖 SCI 期刊），等级靠这一行体现。
+ * 返回 undefined 表示该刊不在任何中文目录里（英文期刊即如此），调用方据此省略该行。
+ */
+export function formatChineseJournalIndexes(ranks: Record<string, string> | undefined): string | undefined {
+  if (!ranks) {
+    return undefined;
+  }
+
+  // 顺序按收录目录的公认度固定，便于跨笔记对照。
+  const indexes: string[] = [];
+  if (ranks.pku) {
+    indexes.push('北大核心');
+  }
+  if (ranks.cssci) {
+    indexes.push(ranks.cssci.includes('扩展') ? 'CSSCI扩展版' : 'CSSCI');
+  }
+  if (ranks.cscd) {
+    indexes.push(ranks.cscd.includes('扩展') ? 'CSCD扩展库' : 'CSCD核心库');
+  }
+  if (ranks.zhongguokejihexin) {
+    indexes.push('科技核心');
+  }
+
+  return indexes.length > 0 ? indexes.join('；') : undefined;
+}
+
 export function mergeMetadata(base: PaperMetadata, next: MetadataPatch): PaperMetadata {
   // 本地解析出的 title/authors/keywords 优先保留，在线来源主要用于补 DOI、年份、期刊和指标。
   return {
@@ -142,7 +171,9 @@ function mergeOnlineMetadata(base: PaperMetadata, next: MetadataPatch): PaperMet
   // 在线元数据只填补空缺字段；引用量和指标类字段使用更新来源覆盖。
   return {
     ...base,
-    year: base.year ?? next.year,
+    // 只有本地解析同时拿到 DOI 时才认为启发式年份可靠（DOI 年份由 DOI 本身决定）；
+    // 本地无 DOI 时启发式年份可能来自正文误判（如参考文献年份），优先用在线年份覆盖。
+    year: base.doi && base.year ? base.year : (next.year ?? base.year),
     venue: base.venue ?? next.venue,
     journal: base.journal ?? next.journal,
     publisher: base.publisher ?? next.publisher,
@@ -393,8 +424,23 @@ function createEasyScholarCandidates(metadata: PaperMetadata): string[] {
     metadata.venue
   ]
     .filter((value): value is string => Boolean(value))
-    .map((value) => value.trim())
+    .map((value) => decodeHtmlEntities(value.trim()))
     .filter((value) => value.length > 0)));
+}
+
+// 期刊名有时来自 PDF 元数据，带 HTML 实体（如 `Communications Earth &amp; Environment`）：
+// 直接拿原始串去查询会漏命中，先还原成 `&`。
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&apos;': "'",
+  '&#39;': "'"
+};
+
+function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(?:amp|lt|gt|quot|apos|#39);/g, (entity) => HTML_ENTITIES[entity] ?? entity);
 }
 
 function parseEasyScholarMetrics(ranks: Record<string, string>, publicationName: string): MetadataPatch | undefined {
@@ -403,7 +449,9 @@ function parseEasyScholarMetrics(ranks: Record<string, string>, publicationName:
     fiveYearImpactFactor: parseNumber(ranks.sciif5),
     jci: parseNumber(ranks.jci),
     jcrQuartile: normalizeQuartile(ranks.sci ?? ranks.ssci),
-    casQuartile: ranks.sciUp ?? ranks.sciBase,
+    // 中科院分区取升级版（sciBase 是 2021 年停更的基础版，口径偏旧）。
+    // xr 与 sciUp 实测逐字相同（11/11 条），个别刊（如 Nature Water）只给 xr，故作为兜底。
+    casQuartile: ranks.sciUp ?? ranks.xr ?? ranks.sciBase,
     easyScholarQueryMatched: publicationName,
     easyScholarRanks: Object.keys(ranks).length > 0 ? ranks : undefined
   });

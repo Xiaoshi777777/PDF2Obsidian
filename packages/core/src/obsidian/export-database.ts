@@ -33,20 +33,14 @@ export async function exportObsidianDatabase(config: AppConfig): Promise<string 
 
 function createBaseFile(config: AppConfig): string {
   const base: BaseFile = {
-    filters: `type == "index" && file.inFolder("${config.vault.documentDir}")`,
+    filters: `(类型 == "paper" || 类型 == "index") && file.inFolder("${config.vault.documentDir}")`,
     properties: {
       'file.name': { displayName: '名称' },
-      translatedTitle: { displayName: '标题' },
-      authors: { displayName: '作者' },
-      year: { displayName: '年份' },
-      journal: { displayName: '期刊/会议' },
-      citationCount: { displayName: '引用' },
-      impactFactor: { displayName: '影响因子' },
-      jcrQuartile: { displayName: 'JCR' },
-      casQuartile: { displayName: '中科院' },
-      doi: { displayName: 'DOI' },
-      citationApa: { displayName: '引用 APA' },
-      citationBibtex: { displayName: '引用 BibTeX' }
+      标题: { displayName: '标题' },
+      作者: { displayName: '作者' },
+      年份: { displayName: '年份' },
+      期刊: { displayName: '期刊' },
+      DOI: { displayName: 'DOI' }
     },
     views: [
       {
@@ -54,18 +48,14 @@ function createBaseFile(config: AppConfig): string {
         name: '论文',
         order: [
           'file.name',
-          'translatedTitle',
-          'year',
-          'journal',
-          'citationCount',
-          'impactFactor',
-          'jcrQuartile',
-          'casQuartile',
-          'doi'
+          '标题',
+          '年份',
+          '期刊',
+          '作者',
+          'DOI'
         ],
         sort: [
-          { property: 'year', direction: 'DESC' },
-          { property: 'citationCount', direction: 'DESC' }
+          { property: '年份', direction: 'DESC' }
         ]
       },
       {
@@ -73,20 +63,18 @@ function createBaseFile(config: AppConfig): string {
         name: '引用',
         order: [
           'file.name',
-          'translatedTitle',
-          'authors',
-          'year',
-          'citationApa',
-          'citationBibtex',
-          'doi'
+          '标题',
+          '作者',
+          '年份',
+          'DOI'
         ],
         sort: [
-          { property: 'year', direction: 'DESC' },
+          { property: '年份', direction: 'DESC' },
           { property: 'file.name', direction: 'ASC' }
         ]
       }
     ]
   };
 
-  return YAML.stringify(base);
+  return `${YAML.stringify(base)}\n`;
 }

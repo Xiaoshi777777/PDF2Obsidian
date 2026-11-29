@@ -39,6 +39,12 @@ export async function createReferenceStubs(input: {
   let skippedCount = 0;
 
   for (const ref of input.references) {
+    // 超长“标题”通常是解析误提取（如整段摘要），跳过以免生成无意义且可能超路径限制的桩笔记。
+    if (ref.title.length > 250) {
+      skippedCount += 1;
+      continue;
+    }
+
     const normalizedTitle = ref.title.toLocaleLowerCase();
     if (existingTitles.has(normalizedTitle)) {
       skippedCount += 1;
@@ -72,15 +78,14 @@ export async function createReferenceStubs(input: {
 
 function buildStubNote(ref: StructuredReference, citingSlug: string, citingTitle: string): string {
   const frontmatter: Record<string, unknown> = {
-    title: ref.title,
-    type: 'reference-stub',
-    ...(ref.authors.length > 0 ? { authors: ref.authors } : {}),
-    ...(ref.year ? { year: ref.year } : {}),
-    ...(ref.doi ? { doi: ref.doi } : {}),
-    ...(ref.arxivId ? { arxivId: ref.arxivId } : {}),
-    ...(ref.venue ? { journal: ref.venue } : {}),
-    citedBy: [`[[${citingSlug}.index|${citingTitle}]]`],
-    createdAt: new Date().toISOString()
+    标题: ref.title,
+    类型: '参考文献',
+    ...(ref.authors.length > 0 ? { 作者: ref.authors } : {}),
+    ...(ref.year ? { 年份: ref.year } : {}),
+    ...(ref.doi ? { DOI: ref.doi } : {}),
+    ...(ref.arxivId ? { arXiv: ref.arxivId } : {}),
+    ...(ref.venue ? { 期刊: ref.venue } : {}),
+    被引用: [`[[${citingSlug}.index|${citingTitle}]]`]
   };
 
   const body = [
@@ -101,7 +106,7 @@ function buildStubNote(ref: StructuredReference, citingSlug: string, citingTitle
     `- [[${citingSlug}.index|${citingTitle}]]`
   ].join('\n');
 
-  return `---\n${YAML.stringify(frontmatter).trim()}\n---\n\n${body}\n`;
+  return `---\n${YAML.stringify(frontmatter).trim()}\n---\n\n${body.trim()}\n`;
 }
 
 async function collectExistingNoteTitles(input: {
@@ -121,7 +126,7 @@ async function collectExistingNoteTitles(input: {
     if (fmMatch?.[1]) {
       try {
         const data = YAML.parse(fmMatch[1]) as Record<string, unknown>;
-        for (const key of ['title', 'paperTitle', 'translatedTitle'] as const) {
+        for (const key of ['标题'] as const) {
           const value = data[key];
           if (typeof value === 'string' && value.trim()) {
             titles.add(value.trim().toLocaleLowerCase());

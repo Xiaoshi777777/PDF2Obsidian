@@ -25,21 +25,31 @@ export class OpenAICompatibleClient implements TextGenerationClient {
     }
 
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model: this.config.model,
-        messages: [
-          { role: 'system', content: input.systemPrompt },
-          { role: 'user', content: input.userPrompt }
-        ],
-        stream: false
-      })
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: this.config.model,
+          messages: [
+            { role: 'system', content: input.systemPrompt },
+            { role: 'user', content: input.userPrompt }
+          ],
+          stream: false
+        }),
+        // 大模型翻译长分块可能耗时数分钟，但必须设置上限，避免连接挂起后任务永久卡住。
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      throw new Error(timedOut
+        ? `OpenAI 兼容服务请求超时（${REQUEST_TIMEOUT_MS / 60_000} 分钟）：${url}（model=${this.config.model}）`
+        : `OpenAI 兼容服务请求失败：${error instanceof Error ? error.message : String(error)}（url=${url}，model=${this.config.model}）`);
+    }
 
     const payload = await parseResponse(response);
     if (!response.ok) {
@@ -61,6 +71,9 @@ export class OpenAICompatibleClient implements TextGenerationClient {
     return undefined;
   }
 }
+
+/** 单次生成请求的最长等待时间：超过即视为失败（触发重试/备用切换）。 */
+const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
 async function parseResponse(response: Response): Promise<ChatCompletionResponse> {
   const body = await response.text();

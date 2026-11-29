@@ -10,6 +10,7 @@
 - 上传单个 PDF 到 `.pipeline/desktop-web/uploads`
 - 在本地后台调用 `@pdf2obsidian/pipeline`
 - 轮询展示任务状态和阶段进度
+- 任务状态持久化到 `.pipeline/desktop-web/tasks/tasks.json`；读取时若磁盘状态更新且任务不在本实例运行中，会以磁盘为准刷新内存（避免开发模式热重载后进度停留在旧值）
 - 删除本地任务记录
 - 预览原 PDF
 - 预览译文、阅读材料、论文信息、Obsidian 文件和 Bases 内容

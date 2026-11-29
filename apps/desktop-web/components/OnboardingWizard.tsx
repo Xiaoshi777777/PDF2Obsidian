@@ -37,7 +37,7 @@ interface OnboardingWizardProps {
 const steps: Array<{ key: WizardStep; label: string; title: string }> = [
   { key: 'vault', label: '位置', title: '选择本地知识库' },
   { key: 'mineru', label: '解析', title: '配置 PDF 解析' },
-  { key: 'ai', label: 'AI', title: '选择翻译和阅读能力' },
+  { key: 'ai', label: 'AI', title: '选择阅读能力' },
   { key: 'output', label: '输出', title: '确认输出增强' }
 ];
 
@@ -266,9 +266,8 @@ function AiStep({ data, onChange }: StepProps) {
   const mode = getWorkflowMode(data) as Exclude<WorkflowMode, 'custom'>;
   const serviceId = getAiServiceId(data);
   const service = aiServicePresets[serviceId];
-  const translationEnabled = getValue(data, 'translation.enabled', true);
   const readingEnabled = getValue(data, 'readingAssets.enabled', true);
-  const needsAiConfig = translationEnabled || readingEnabled;
+  const needsAiConfig = readingEnabled;
 
   return (
     <div className="wizard-form">
@@ -370,7 +369,7 @@ function getStepIssues(data: ConfigData, step: WizardStep): string[] {
   }
 
   if (step === 'ai') {
-    const needsAi = getValue(data, 'translation.enabled', true) || getValue(data, 'readingAssets.enabled', true);
+    const needsAi = getValue(data, 'readingAssets.enabled', true);
     const provider = getValue(data, 'translation.provider', 'openai-compatible');
     if (needsAi && !getValue(data, 'translation.model', '').trim()) issues.push('填写 AI 模型名称');
     if (needsAi && !getValue(data, 'translation.baseUrl', '').trim()) issues.push('填写 AI 服务 Base URL');

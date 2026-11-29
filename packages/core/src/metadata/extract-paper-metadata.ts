@@ -87,7 +87,7 @@ function detectPaperMetadata(markdown: string, title: string): PaperMetadata {
   const abstract = detectAbstract(markdown);
   const keywords = detectKeywords(markdown);
   const titlePageMarkdown = getTitlePageMarkdown(markdown);
-  const doi = matchFirst(titlePageMarkdown, /\b(?:doi:?\s*)?(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)\b/i);
+  const doi = extractDoi(markdown);
   const arxivId = matchFirst(titlePageMarkdown, /\barXiv:?\s*([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?|[a-z-]+\/[0-9]{7}(?:v[0-9]+)?)\b/i);
   const year = detectYear(markdown, doi, arxivId);
 
@@ -111,9 +111,21 @@ function createEmptyPaperMetadata(title: string): PaperMetadata {
 }
 
 function detectAuthors(lines: string[]): string[] {
-  // 作者行通常紧跟标题，优先识别逗号/and/中文顿号分隔的紧凑名单。
+  // 优先识别“作者：/Authors:”等明确前缀行，避免把“题目：”等行误判为作者。
+  const explicitLine = lines.find((line) => /^(作者|著者|Authors?)\s*[:：]/i.test(line.trim()));
+  if (explicitLine) {
+    const explicit = parseAuthorList(explicitLine.replace(/^(作者|著者|Authors?)\s*[:：]/i, '').trim());
+    if (explicit.length > 0) {
+      return explicit;
+    }
+  }
+
   const candidate = lines.find((line) => {
     if (/^(abstract|keywords?|doi|arxiv)\b/i.test(line)) {
+      return false;
+    }
+
+    if (/^(题目|题名|标题|title)\s*[:：]/i.test(line.trim())) {
       return false;
     }
 
@@ -124,19 +136,22 @@ function detectAuthors(lines: string[]): string[] {
     return [];
   }
 
-  const separatedAuthors = candidate
+  const separatedAuthors = parseAuthorList(candidate);
+  if (separatedAuthors.length > 1) {
+    return separatedAuthors;
+  }
+
+  return splitCompactAuthorLine(candidate);
+}
+
+function parseAuthorList(value: string): string[] {
+  return value
     .replace(/\[[^\]]+]/g, '')
     .replace(/\([^)]*\)/g, '')
     .split(/\s*(?:,|;|，|、|\band\b)\s*/i)
     .map((author) => author.replace(/\d+/g, '').trim())
     .filter((author) => author.length > 1)
     .slice(0, 30);
-
-  if (separatedAuthors.length > 1) {
-    return separatedAuthors;
-  }
-
-  return splitCompactAuthorLine(candidate);
 }
 
 function looksLikeCompactAuthorLine(line: string): boolean {
@@ -193,6 +208,21 @@ function detectYear(markdown: string, doi: string | undefined, arxivId: string |
 function getTitlePageMarkdown(markdown: string): string {
   const body = stripFrontmatter(markdown);
   return body.split(/\n#{1,6}\s*Abstract\b/i)[0]?.slice(0, 4000) ?? body.slice(0, 4000);
+}
+
+/**
+ * 提取论文 DOI。优先从标题页提取；部分论文的 DOI 只出现在正文补充数据（doi: 前缀）处，
+ * 此时 fallback 到排除参考文献区后的全文，避免把参考文献里的其他论文 DOI 误当成自身 DOI。
+ */
+function extractDoi(markdown: string): string | undefined {
+  const titlePageMatch = matchFirst(getTitlePageMarkdown(markdown), /\b(?:doi:?\s*)?(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)\b/i);
+  if (titlePageMatch) {
+    return titlePageMatch;
+  }
+
+  const body = stripFrontmatter(markdown);
+  const beforeReferences = body.split(/\n\s*(?:references|bibliography|参考文献)\b/i)[0] ?? body;
+  return matchFirst(beforeReferences, /\bdoi\s*[:：]\s*(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)\b/i);
 }
 
 function stripFrontmatter(markdown: string): string {

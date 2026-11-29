@@ -1,7 +1,7 @@
 import type { ConfigData, SelectOption } from './config-utils';
 import { getValue } from './config-utils';
 
-export type AiServiceId = 'deepseek' | 'cloudflare' | 'openai' | 'openrouter' | 'custom' | 'ollama';
+export type AiServiceId = 'deepseek' | 'siliconflow' | 'cloudflare' | 'openai' | 'openrouter' | 'custom' | 'ollama';
 
 interface AiServicePreset {
   id: AiServiceId;
@@ -22,6 +22,15 @@ export const aiServicePresets: Record<AiServiceId, AiServicePreset> = {
     baseUrlPlaceholder: 'https://api.deepseek.com',
     apiKeyLabel: 'DeepSeek API Key',
     apiKeyEnvPlaceholder: 'DEEPSEEK_API_KEY'
+  },
+  siliconflow: {
+    id: 'siliconflow',
+    label: '硅基流动 SiliconFlow',
+    provider: 'openai-compatible',
+    modelPlaceholder: 'deepseek-ai/DeepSeek-V4-Flash',
+    baseUrlPlaceholder: 'https://api.siliconflow.cn/v1',
+    apiKeyLabel: 'SiliconFlow API Key',
+    apiKeyEnvPlaceholder: 'SILICONFLOW_API_KEY'
   },
   cloudflare: {
     id: 'cloudflare',
@@ -79,6 +88,25 @@ export function getAiServiceId(data: ConfigData): AiServiceId {
   if (getValue<string>(data, 'translation.provider', 'openai-compatible') === 'ollama') return 'ollama';
   const preset = getValue<string>(data, 'translation.preset', 'custom');
   return preset in aiServicePresets && preset !== 'ollama' ? preset as AiServiceId : 'custom';
+}
+
+export function getFallbackAiServiceId(data: ConfigData): AiServiceId {
+  if (getValue<string>(data, 'translation.fallback.provider', 'openai-compatible') === 'ollama') return 'ollama';
+  const preset = getValue<string>(data, 'translation.fallback.preset', 'custom');
+  return preset in aiServicePresets && preset !== 'ollama' ? preset as AiServiceId : 'custom';
+}
+
+export function applyFallbackAiService(
+  serviceId: string,
+  onChange: (path: string, value: unknown) => void
+): void {
+  const preset = serviceId in aiServicePresets ? aiServicePresets[serviceId as AiServiceId] : aiServicePresets.custom;
+  onChange('translation.fallback.provider', preset.provider);
+  onChange('translation.fallback.preset', preset.id === 'ollama' ? undefined : preset.id);
+  onChange('translation.fallback.model', preset.modelPlaceholder === '填写模型名称' ? '' : preset.modelPlaceholder);
+  onChange('translation.fallback.baseUrl', preset.id === 'custom' ? '' : preset.baseUrlPlaceholder);
+  onChange('translation.fallback.apiKey', undefined);
+  onChange('translation.fallback.apiKeyEnv', preset.apiKeyEnvPlaceholder || undefined);
 }
 
 export function applyAiService(

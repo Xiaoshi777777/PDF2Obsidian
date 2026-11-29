@@ -146,19 +146,31 @@ function formatIssue(issue: ValidationIssue): string {
 
 function validateTranslationRuntimeConfig(config: AppConfig, issues: string[]): void {
   const translation = config.translation;
-  const needsAi = translation.enabled !== false || config.readingAssets.enabled;
+  // AI 服务现在仅用于生成阅读材料（摘要/术语表/问答），不再做全文翻译。
+  const needsAi = config.readingAssets.enabled;
 
   if (!needsAi) return;
 
   if (translation.provider === 'ollama') {
     validateBaseUrl('translation.baseUrl', translation.baseUrl, issues);
-    return;
+  } else {
+    validateBaseUrl('translation.baseUrl', translation.baseUrl, issues);
+    validatePlaceholder('translation.baseUrl', translation.baseUrl, issues);
+    validateOpenAiCompatibleEndpoint(translation.baseUrl, issues);
+    validateApiKey('translation.apiKeyEnv', translation.apiKey, translation.apiKeyEnv, issues);
   }
 
-  validateBaseUrl('translation.baseUrl', translation.baseUrl, issues);
-  validatePlaceholder('translation.baseUrl', translation.baseUrl, issues);
-  validateOpenAiCompatibleEndpoint(translation.baseUrl, issues);
-  validateApiKey('translation.apiKeyEnv', translation.apiKey, translation.apiKeyEnv, issues);
+  // 备用服务校验：配置了 fallback 就要求其完整，避免主服务故障时备用不可用。
+  const fallback = translation.fallback;
+  if (fallback) {
+    if (fallback.provider === 'ollama') {
+      validateBaseUrl('translation.fallback.baseUrl', fallback.baseUrl, issues);
+      return;
+    }
+
+    validateBaseUrl('translation.fallback.baseUrl', fallback.baseUrl, issues);
+    validateApiKey('translation.fallback.apiKeyEnv', fallback.apiKey, fallback.apiKeyEnv, issues);
+  }
 }
 
 function validateMineruRuntimeConfig(config: AppConfig, issues: string[]): void {

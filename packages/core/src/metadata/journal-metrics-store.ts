@@ -1,6 +1,7 @@
 import { dirname } from 'node:path';
 import type { JournalMetricsConfig, PaperMetadata } from '../config/types.js';
 import { ensureDirectory } from '../storage/file-system.js';
+import { getSqliteDatabaseSyncConstructor, type SqliteDatabase } from '../storage/sqlite.js';
 
 type MetadataPatch = {
   [Key in keyof PaperMetadata]?: PaperMetadata[Key] | undefined;
@@ -28,23 +29,8 @@ export interface StoredJournalMetrics {
   status: LookupStatus;
 }
 
-interface JournalMetricsStatement {
-  get(...values: unknown[]): unknown;
-  run(...values: unknown[]): unknown;
-}
-
-interface JournalMetricsDatabase {
-  prepare(sql: string): JournalMetricsStatement;
-  exec(sql: string): void;
-  close(): void;
-}
-
-type DatabaseSyncConstructor = new (path: string) => JournalMetricsDatabase;
-
 let initializedDbPath: string | undefined;
-let db: JournalMetricsDatabase | undefined;
-let databaseSyncConstructor: DatabaseSyncConstructor | undefined;
-let sqliteUnavailableWarned = false;
+let db: SqliteDatabase | undefined;
 
 export async function getStoredJournalMetrics(
   config: JournalMetricsConfig,
@@ -148,10 +134,10 @@ export async function upsertJournalMetrics(
   );
 }
 
-async function getJournalMetricsDatabase(config: JournalMetricsConfig): Promise<JournalMetricsDatabase | undefined> {
+async function getJournalMetricsDatabase(config: JournalMetricsConfig): Promise<SqliteDatabase | undefined> {
   const dbPath = config.sqlite.path;
   if (!db || initializedDbPath !== dbPath) {
-    const DatabaseSync = await getDatabaseSyncConstructor();
+    const DatabaseSync = await getSqliteDatabaseSyncConstructor();
     if (!DatabaseSync) {
       return undefined;
     }
@@ -166,27 +152,7 @@ async function getJournalMetricsDatabase(config: JournalMetricsConfig): Promise<
   return db;
 }
 
-async function getDatabaseSyncConstructor(): Promise<DatabaseSyncConstructor | undefined> {
-  if (databaseSyncConstructor) {
-    return databaseSyncConstructor;
-  }
-
-  try {
-    const sqliteModule = await import('node:sqlite');
-    databaseSyncConstructor = sqliteModule.DatabaseSync as DatabaseSyncConstructor;
-    return databaseSyncConstructor;
-  } catch (error) {
-    if (!sqliteUnavailableWarned) {
-      sqliteUnavailableWarned = true;
-      console.warn(
-        `[Core] 当前 Node.js 运行环境不支持 node:sqlite，已跳过本地期刊指标缓存：${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-    return undefined;
-  }
-}
-
-function initializeSchema(database: JournalMetricsDatabase): void {
+function initializeSchema(database: SqliteDatabase): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS journal_metrics (
       publication_key TEXT PRIMARY KEY,

@@ -1,18 +1,48 @@
 node_modules
 dist
 .pipeline
+.tooling
+.cache
+.turbo
+.pnpm-store
+coverage
 .DS_Store
 .next
 .idea
+.vscode
+.qoder
 *.db
 *.sqlite
+*.sqlite-*
+*.db-*
 
-# 包含密钥/令牌的配置文件
+# Python / MinerU 本地环境与缓存
+.venv*
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 本地日志、上传文件、论文原文与缓存
+*.log
+*.pdf
+logs/
+**/public/uploads/
+
+# 包含密钥/令牌的配置文件与常见密钥文件
 pdf2obsidian.config.yaml
 .env.local
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+nasa.txt
 *.tsbuildinfo
 
 output/*

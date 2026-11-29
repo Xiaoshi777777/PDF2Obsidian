@@ -1,23 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { OnboardingWizard, type OnboardingConfigResponse } from './OnboardingWizard';
-import { AlertIcon, FileTextIcon, LogoIcon, RefreshIcon, SettingsIcon, UploadIcon, WandIcon } from './shared/icons';
 
 type TaskStatus = 'queued' | 'running' | 'completed' | 'failed';
 type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
-type ArtifactKind = 'original' | 'translated' | 'index' | 'database' | 'summary' | 'terms' | 'qa';
-type OutputViewKind = 'translated' | 'reading' | 'metadata' | 'database';
+type ArtifactKind = 'original' | 'index' | 'database' | 'summary' | 'terms' | 'qa';
+type OutputViewKind = 'original' | 'reading' | 'metadata' | 'database';
 type ReadingKind = 'summary' | 'terms' | 'qa';
-type TaskFilter = 'all' | 'active' | 'completed' | 'failed';
-type ToastTone = 'info' | 'success' | 'error';
-
-interface Toast {
-  id: number;
-  text: string;
-  tone: ToastTone;
-}
 
 type ConfigResponse = OnboardingConfigResponse;
 
@@ -40,20 +31,20 @@ interface LocalTask {
   error?: string;
   result?: {
     slug: string;
-    qualityStatus?: 'completed' | 'needs_review';
-    qualityWarningCount?: number;
     originalNotePath?: string;
-    translatedNotePath: string;
     indexNotePath: string;
     databaseNotePath?: string;
+    bilingualPdfName?: string;
+    swapped?: boolean;
+    glossaryConceptCount?: number;
+    mocAssignments?: string[];
     configSummary?: {
       mineruMode: string;
       mineruBackend: string;
-      translationEnabled: boolean;
-      translationSkipped?: boolean;
-      translationProvider?: string;
-      translationModel?: string;
-      readingAssetsEnabled?: boolean;
+      readingAssetsEnabled: boolean;
+      pairingEnabled: boolean;
+      glossaryEnabled: boolean;
+      mocsEnabled: boolean;
     };
   };
   steps: LocalTaskStep[];
@@ -70,25 +61,18 @@ interface ArtifactState {
 
 const stepLabels: Record<string, string> = {
   upload: '读取论文',
+  pair: '双语配对',
   mineru: '提取内容',
   normalize: '整理结构',
-  translate: '生成译文',
   obsidian_export: '写入笔记',
   quality_check: '质量检查'
 };
 
 const outputViews: Array<{ kind: OutputViewKind; label: string; source: ArtifactKind }> = [
-  { kind: 'translated', label: '译文', source: 'translated' },
+  { kind: 'original', label: '原文笔记', source: 'original' },
   { kind: 'reading', label: '阅读材料', source: 'summary' },
   { kind: 'metadata', label: '论文信息', source: 'index' },
   { kind: 'database', label: 'Bases', source: 'database' }
-];
-
-const taskFilters: Array<{ kind: TaskFilter; label: string }> = [
-  { kind: 'all', label: '全部' },
-  { kind: 'active', label: '处理中' },
-  { kind: 'completed', label: '完成' },
-  { kind: 'failed', label: '失败' }
 ];
 
 const readingViews: Array<{ kind: ReadingKind; label: string; desc: string }> = [
@@ -102,37 +86,25 @@ export function LocalWorkspace() {
   const [tasks, setTasks] = useState<LocalTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>();
   const [artifact, setArtifact] = useState<ArtifactState | undefined>();
-  const [activeView, setActiveView] = useState<OutputViewKind>('translated');
+  const [activeView, setActiveView] = useState<OutputViewKind>('reading');
   const [readingKind, setReadingKind] = useState<ReadingKind>('summary');
   const [busy, setBusy] = useState(false);
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const [dragActive, setDragActive] = useState(false);
-  const urlInputRef = useRef<HTMLInputElement>(null);
+  const [message, setMessage] = useState<string | undefined>();
+  const [actionMessage, setActionMessage] = useState<string | undefined>();
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [urlBusy, setUrlBusy] = useState(false);
-  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
 
   const selectedTask = useMemo(() => {
     return tasks.find((task) => task.id === selectedTaskId) ?? tasks[0];
   }, [selectedTaskId, tasks]);
   const selectedTaskHasOutput = Boolean(selectedTask?.result);
-  const translationSkipped = selectedTask?.result?.configSummary?.translationSkipped === true;
   const visibleOutputViews = useMemo(() => {
     return outputViews.filter((view) => {
       if (view.kind === 'database' && !selectedTask?.result?.databaseNotePath) return false;
-      if (view.kind === 'translated' && translationSkipped) return false;
       return true;
     });
-  }, [selectedTask?.result?.databaseNotePath, translationSkipped]);
-
-  const pushToast = useCallback((text: string, tone: ToastTone = 'info') => {
-    const id = Date.now() + Math.random();
-    setToasts((current) => [...current.slice(-2), { id, text, tone }]);
-    window.setTimeout(() => {
-      setToasts((current) => current.filter((toast) => toast.id !== id));
-    }, tone === 'error' ? 6000 : 3200);
-  }, []);
+  }, [selectedTask?.result?.databaseNotePath]);
 
   useEffect(() => {
     void refreshConfig();
@@ -159,68 +131,54 @@ export function LocalWorkspace() {
 
   useEffect(() => {
     if (selectedTaskHasOutput) {
-      if (translationSkipped) {
-        setActiveView('reading');
-        setReadingKind('summary');
-        if (selectedTask) void loadArtifact(selectedTask.id, 'summary', 'reading');
-      } else {
-        setActiveView('translated');
-        setReadingKind('summary');
-        if (selectedTask) void loadArtifact(selectedTask.id, 'translated', 'translated');
-      }
+      setActiveView('reading');
+      setReadingKind('summary');
+      if (selectedTask) void loadArtifact(selectedTask.id, 'summary', 'reading');
     } else {
       setArtifact(undefined);
     }
-  }, [selectedTask?.id, selectedTaskHasOutput, translationSkipped]);
+  }, [selectedTask?.id, selectedTaskHasOutput]);
 
   async function refreshConfig() {
-    const response = await fetch('/api/config', { cache: 'no-store' });
-    setConfig(await response.json() as ConfigResponse);
+    try {
+      const response = await fetch('/api/config', { cache: 'no-store' });
+      if (!response.ok) return;
+      setConfig(await response.json() as ConfigResponse);
+    } catch {
+      // 配置读取失败不打断页面，下一轮轮询或手动刷新会自动恢复。
+    }
   }
 
   async function refreshTasks() {
-    const response = await fetch('/api/tasks', { cache: 'no-store' });
-    const payload = await response.json() as { tasks: LocalTask[] };
-    setTasks(payload.tasks);
-    setSelectedTaskId((current) => {
-      if (current && payload.tasks.some((task) => task.id === current)) return current;
-      return payload.tasks[0]?.id;
-    });
+    try {
+      const response = await fetch('/api/tasks', { cache: 'no-store' });
+      if (!response.ok) return;
+      const payload = await response.json() as { tasks: LocalTask[] };
+      setTasks(payload.tasks);
+      setSelectedTaskId((current) => {
+        if (current && payload.tasks.some((task) => task.id === current)) return current;
+        return payload.tasks[0]?.id;
+      });
+    } catch {
+      // 轮询失败（如本地服务重启的瞬间）不抛未捕获异常，下一轮自动恢复。
+    }
   }
 
-  async function uploadPdfs(files: File[]) {
-    const pdfs = files.filter(isPdfFile);
-    if (pdfs.length === 0) {
-      pushToast('只支持 PDF 文件', 'error');
-      return;
-    }
-    if (!config?.valid) {
-      pushToast('请先完成配置，再导入论文', 'error');
-      return;
-    }
+  async function uploadPdf(formData: FormData) {
     setBusy(true);
-    let created = 0;
+    setMessage(undefined);
     try {
-      for (const file of pdfs) {
-        const formData = new FormData();
-        formData.set('file', file);
-        const response = await fetch('/api/tasks', { method: 'POST', body: formData });
-        const payload = await response.json() as { task?: LocalTask; error?: string };
-        if (!response.ok || !payload.task) {
-          pushToast(`${file.name}：${payload.error ?? '上传失败'}`, 'error');
-          continue;
-        }
-        created += 1;
-        setSelectedTaskId(payload.task.id);
+      const response = await fetch('/api/tasks', { method: 'POST', body: formData });
+      const payload = await response.json() as { task?: LocalTask; error?: string };
+      if (!response.ok || !payload.task) {
+        setMessage(payload.error ?? '上传失败');
+        return;
       }
+      setSelectedTaskId(payload.task.id);
       await refreshTasks();
-      if (created > 0) {
-        setTaskFilter('all');
-        pushToast(created === 1 ? '任务已创建，开始处理' : `已创建 ${created} 个任务`, 'success');
-      }
-      if (pdfs.length < files.length) {
-        pushToast(`已忽略 ${files.length - pdfs.length} 个非 PDF 文件`);
-      }
+      setMessage('任务已创建');
+    } catch (error) {
+      setMessage(`上传失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -230,6 +188,7 @@ export function LocalWorkspace() {
     const url = urlInput.trim();
     if (!url) return;
     setUrlBusy(true);
+    setMessage(undefined);
     try {
       const response = await fetch('/api/tasks', {
         method: 'POST',
@@ -238,23 +197,29 @@ export function LocalWorkspace() {
       });
       const payload = await response.json() as { task?: LocalTask; error?: string };
       if (!response.ok || !payload.task) {
-        pushToast(payload.error ?? '导入失败', 'error');
+        setMessage(payload.error ?? '导入失败');
         return;
       }
       setUrlInput('');
       setSelectedTaskId(payload.task.id);
-      setTaskFilter('all');
       await refreshTasks();
-      pushToast('任务已创建，开始处理', 'success');
+      setMessage('任务已创建');
+    } catch (error) {
+      setMessage(`导入失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setUrlBusy(false);
     }
   }
 
   async function loadArtifact(taskId: string, kind: ArtifactKind, view: OutputViewKind) {
-    const response = await fetch(`/api/tasks/${taskId}/artifact?kind=${kind}`, { cache: 'no-store' });
-    const payload = await response.json() as Omit<ArtifactState, 'kind' | 'view'>;
-    setArtifact({ ...payload, kind, view });
+    try {
+      const response = await fetch(`/api/tasks/${taskId}/artifact?kind=${kind}`, { cache: 'no-store' });
+      const payload = await response.json() as Omit<ArtifactState, 'kind' | 'view'>;
+      setArtifact({ ...payload, kind, view });
+    } catch {
+      // 产物读取失败（如任务刚被删除）时清空预览，不打断页面。
+      setArtifact(undefined);
+    }
   }
 
   async function selectOutputView(view: OutputViewKind) {
@@ -276,111 +241,45 @@ export function LocalWorkspace() {
   async function deleteTask(task: LocalTask) {
     const confirmed = window.confirm('删除后会移除本地任务记录和上传的 PDF，不会删除已经写入 Vault 的笔记产物。确定删除吗？');
     if (!confirmed) return;
-    const response = await fetch(`/api/tasks/${task.id}`, { method: 'DELETE' });
-    const payload = await response.json() as { error?: string };
-    if (!response.ok) {
-      pushToast(payload.error ?? '删除失败', 'error');
-      return;
+    setActionMessage(undefined);
+    try {
+      const response = await fetch(`/api/tasks/${task.id}`, { method: 'DELETE' });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) {
+        setActionMessage(payload.error ?? '删除失败');
+        return;
+      }
+      setArtifact(undefined);
+      await refreshTasks();
+      setActionMessage('任务已删除');
+    } catch (error) {
+      setActionMessage(`删除失败：${error instanceof Error ? error.message : String(error)}`);
     }
-    setArtifact(undefined);
-    await refreshTasks();
-    pushToast('任务已删除', 'success');
   }
 
   async function retryTask(task: LocalTask) {
-    const response = await fetch(`/api/tasks/${task.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'retry' })
-    });
-    const payload = await response.json() as { task?: LocalTask; error?: string };
-    if (!response.ok || !payload.task) {
-      pushToast(payload.error ?? '重试失败', 'error');
-      return;
+    setActionMessage(undefined);
+    try {
+      const response = await fetch(`/api/tasks/${task.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'retry' })
+      });
+      const payload = await response.json() as { task?: LocalTask; error?: string };
+      if (!response.ok || !payload.task) {
+        setActionMessage(payload.error ?? '重试失败');
+        return;
+      }
+      setSelectedTaskId(payload.task.id);
+      await refreshTasks();
+      setActionMessage('任务已重新开始');
+    } catch (error) {
+      setActionMessage(`重试失败：${error instanceof Error ? error.message : String(error)}`);
     }
-    setSelectedTaskId(payload.task.id);
-    await refreshTasks();
-    pushToast('任务已重新开始', 'success');
   }
-
-  useEffect(() => {
-    let depth = 0;
-    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
-    function onDragEnter(event: DragEvent) {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-      depth += 1;
-      setDragActive(true);
-    }
-    function onDragOver(event: DragEvent) {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    }
-    function onDragLeave(event: DragEvent) {
-      if (!hasFiles(event)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragActive(false);
-    }
-    function onDrop(event: DragEvent) {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-      depth = 0;
-      setDragActive(false);
-      void uploadPdfs(Array.from(event.dataTransfer?.files ?? []));
-    }
-    window.addEventListener('dragenter', onDragEnter);
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('dragleave', onDragLeave);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      window.removeEventListener('dragenter', onDragEnter);
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('dragleave', onDragLeave);
-      window.removeEventListener('drop', onDrop);
-    };
-  });
-
-  const filteredTasks = tasks.filter((task) => matchesTaskFilter(task, taskFilter));
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (onboardingOpen || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest('input, textarea, select, [contenteditable="true"]');
-      if (typing) {
-        if (event.key === 'Escape') (target as HTMLElement).blur();
-        return;
-      }
-      if (event.key === '/') {
-        event.preventDefault();
-        urlInputRef.current?.focus();
-        return;
-      }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (filteredTasks.length === 0) return;
-        event.preventDefault();
-        const index = filteredTasks.findIndex((task) => task.id === selectedTask?.id);
-        const next = event.key === 'ArrowDown'
-          ? Math.min(filteredTasks.length - 1, index + 1)
-          : Math.max(0, index < 0 ? 0 : index - 1);
-        const nextTask = filteredTasks[next];
-        if (!nextTask) return;
-        setSelectedTaskId(nextTask.id);
-        document.querySelector(`[data-task-id="${nextTask.id}"]`)?.scrollIntoView({ block: 'nearest' });
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
 
   const hasOutput = selectedTaskHasOutput;
   const taskSummary = getTaskSummary(tasks);
-  const configMissing = Boolean(config && !config.valid);
-  const openOnboarding = () => {
-    window.localStorage.removeItem('pdf2obsidian.onboarding.dismissed');
-    setOnboardingOpen(true);
-  };
   const activeStep = selectedTask?.steps.find((step) => step.status === 'running')
     ?? selectedTask?.steps.find((step) => step.status === 'failed')
     ?? selectedTask?.steps.find((step) => step.status === 'pending');
@@ -392,41 +291,39 @@ export function LocalWorkspace() {
     <main className="app-shell" data-with-output={hasOutput ? 'true' : 'false'}>
       <aside className="left-rail">
         <div className="rail-header">
-          <div className="brand">
-            <span className="brand-mark"><LogoIcon /></span>
-            <div>
-              <h1>PDF2Obsidian</h1>
-              <p>论文处理工作台</p>
-            </div>
+          <div>
+            <p className="eyebrow">PDF2Obsidian</p>
+            <h1>论文处理工作台</h1>
           </div>
           <div className="rail-actions">
-            <button aria-label="打开首次启动向导" className="icon-button" title="首次启动向导" type="button" onClick={openOnboarding}>
-              <WandIcon />
-            </button>
-            <a aria-label="设置" className="icon-button" href="/settings" title="设置">
-              <SettingsIcon />
-            </a>
+            <button className="icon-link" type="button" onClick={() => {
+              window.localStorage.removeItem('pdf2obsidian.onboarding.dismissed');
+              setOnboardingOpen(true);
+            }}>向导</button>
+            <a className="icon-link" href="/settings" title="设置">设置</a>
           </div>
         </div>
 
         <div className="upload-zone">
           <label className="upload-card">
-            <span className="upload-icon"><UploadIcon /></span>
+            <span className="upload-icon">↑</span>
             <div className="upload-text">
-              <strong>{busy ? '上传中…' : config?.valid ? '上传或拖入 PDF' : '先完成设置'}</strong>
-              <span>{config?.valid ? '可多选，也可拖到窗口任意位置' : '设置 Vault 与解析服务后即可上传'}</span>
+              <strong>{busy ? '上传中...' : config?.valid ? '上传或拖入 PDF' : '先完成设置'}</strong>
+              <span>{message || (config?.valid ? '选择文件后立即进入处理队列' : '设置 Vault 与解析服务后即可上传')}</span>
             </div>
             <input
               accept="application/pdf,.pdf"
               disabled={busy || !config?.valid}
-              multiple
               name="file"
               type="file"
               onChange={(event) => {
                 const input = event.currentTarget;
-                const files = Array.from(input.files ?? []);
-                if (files.length === 0) return;
-                void uploadPdfs(files).finally(() => {
+                const file = input.files?.[0];
+                if (!file) return;
+                const formData = new FormData();
+                formData.set('file', file);
+                void uploadPdf(formData).finally(() => {
+                  // 异步回调里 event.currentTarget 已失效，必须用事件开始时保存的引用。
                   input.value = '';
                 });
               }}
@@ -435,13 +332,11 @@ export function LocalWorkspace() {
 
           <div className="url-divider">
             <span>或从链接导入</span>
-            <kbd title="按 / 聚焦链接输入框">/</kbd>
           </div>
 
           <div className="url-import">
             <input
               className="url-input"
-              ref={urlInputRef}
               disabled={urlBusy || !config?.valid}
               placeholder="arXiv ID、DOI 或 PDF 链接"
               type="text"
@@ -462,37 +357,49 @@ export function LocalWorkspace() {
           </div>
         </div>
 
-        <div className="rail-section-title">
-          <span>任务</span>
-          <button aria-label="刷新任务列表" className="icon-button small" title="刷新" type="button" onClick={() => void refreshTasks()}>
-            <RefreshIcon />
-          </button>
-        </div>
-        <div aria-label="按状态筛选任务" className="task-filter" role="tablist">
-          {taskFilters.map((filter) => (
-            <button
-              aria-selected={taskFilter === filter.kind}
-              data-active={taskFilter === filter.kind ? 'true' : 'false'}
-              key={filter.kind}
-              role="tab"
-              type="button"
-              onClick={() => setTaskFilter(filter.kind)}
-            >
-              {filter.label}
-              <span>{taskSummary[filter.kind]}</span>
-            </button>
-          ))}
+        {!config?.valid ? (
+          <div className="setup-warning">
+            <strong>配置未完成</strong>
+            {config?.error ? <small>{config.error}</small> : <small>完成首次启动向导后即可上传 PDF。</small>}
+            <div className="setup-actions">
+              <button type="button" onClick={() => setOnboardingOpen(true)}>打开向导</button>
+              <a href="/settings">高级设置</a>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="task-summary">
+          <div>
+            <strong>{taskSummary.total}</strong>
+            <span>全部</span>
+          </div>
+          <div>
+            <strong>{taskSummary.running}</strong>
+            <span>处理中</span>
+          </div>
+          <div>
+            <strong>{taskSummary.completed}</strong>
+            <span>完成</span>
+          </div>
+          <div>
+            <strong>{taskSummary.failed}</strong>
+            <span>失败</span>
+          </div>
         </div>
 
+        <div className="rail-section-title">
+          <span>任务</span>
+          <button type="button" onClick={() => void refreshTasks()}>刷新</button>
+        </div>
+        {actionMessage ? <p className="rail-message">{actionMessage}</p> : null}
+
         <div className="task-list">
-          {tasks.length === 0 ? <p className="empty">还没有任务，导入一篇论文开始吧</p> : null}
-          {tasks.length > 0 && filteredTasks.length === 0 ? <p className="empty">没有符合筛选条件的任务</p> : null}
-          {filteredTasks.map((task) => (
+          {tasks.length === 0 ? <p className="empty">暂无解析任务</p> : null}
+          {tasks.map((task) => (
             <div
               className="task-item"
               data-active={selectedTask?.id === task.id ? 'true' : 'false'}
               data-status={task.status}
-              data-task-id={task.id}
               key={task.id}
             >
               <button
@@ -501,11 +408,11 @@ export function LocalWorkspace() {
                 onClick={() => setSelectedTaskId(task.id)}
               >
                 <div className="task-title-row">
-                  <span title={task.fileName}>{task.fileName}</span>
-                  <strong className="task-status" data-status={task.status}>{formatStatus(task.status)}</strong>
+                  <span>{task.fileName}</span>
+                  <strong>{formatStatus(task.status)}</strong>
                 </div>
-                {task.status !== 'completed' && task.steps.length > 0 ? <StepTrack steps={task.steps} /> : null}
                 <p className="task-meta">{getTaskHint(task)}</p>
+                <div className="mini-progress"><span style={{ width: `${task.progress}%` }} /></div>
                 {task.error ? <p className="task-error">{task.error}</p> : null}
               </button>
               {canRetryTask(task) || canDeleteTask(task) ? (
@@ -532,37 +439,14 @@ export function LocalWorkspace() {
           title="原文件"
           subtitle={selectedTask?.fileName ?? '选择或上传 PDF'}
         />
-        {configMissing && selectedTask ? (
-          <div className="setup-banner">
-            <AlertIcon />
-            <span>配置未完成，暂时不能导入新论文。</span>
-            <button type="button" onClick={openOnboarding}>打开向导</button>
-          </div>
-        ) : null}
         {selectedTask ? (
           <div className="pdf-viewer">
             <iframe className="pdf-frame" src={getPdfPreviewSrc(selectedTask.id)} title={selectedTask.fileName} />
           </div>
-        ) : configMissing ? (
-          <div className="empty-pane">
-            <span className="empty-icon" data-tone="warn"><AlertIcon /></span>
-            <strong>还差一步：完成本地配置</strong>
-            <span>{config?.error ?? '设置 Obsidian Vault 位置和 PDF 解析服务后，就可以开始导入论文。'}</span>
-            <div className="empty-actions">
-              <button className="button-primary" type="button" onClick={openOnboarding}>打开向导</button>
-              <a className="button-secondary" href="/settings">高级设置</a>
-            </div>
-          </div>
         ) : (
           <div className="empty-pane">
-            <span className="empty-icon"><FileTextIcon /></span>
-            <strong>从左侧导入第一篇论文</strong>
-            <span>上传 PDF，或粘贴 arXiv ID、DOI、PDF 链接。原文会在这里预览，译文和阅读材料显示在右侧。</span>
-            <ol className="empty-steps">
-              <li><b>1</b>导入 PDF</li>
-              <li><b>2</b>解析与翻译</li>
-              <li><b>3</b>写入 Obsidian</li>
-            </ol>
+            <strong>从左侧上传一篇 PDF</strong>
+            <span>上传后会在这里预览原文件，并在右侧显示生成结果。</span>
           </div>
         )}
       </section>
@@ -573,13 +457,10 @@ export function LocalWorkspace() {
             {selectedTask ? <CompactStatus task={selectedTask} text={currentStatusText} /> : null}
           </PaneHeader>
           <div className="artifact-tabs">
-            <div className="segmented" role="tablist">
             {visibleOutputViews.map((item) => (
               <button
                 aria-label={`查看${item.label}`}
-                aria-selected={activeView === item.kind}
                 className="tab-button"
-                role="tab"
                 data-active={activeView === item.kind ? 'true' : 'false'}
                 key={item.kind}
                 type="button"
@@ -588,7 +469,6 @@ export function LocalWorkspace() {
                 {item.label}
               </button>
             ))}
-            </div>
           </div>
           {artifact?.error ? <p className="error-text">{artifact.error}</p> : null}
           <OutputContent
@@ -600,20 +480,6 @@ export function LocalWorkspace() {
           />
         </section>
       ) : null}
-      {dragActive ? (
-        <div className="drop-overlay" aria-hidden="true">
-          <div>
-            <span className="empty-icon"><UploadIcon /></span>
-            <strong>{config?.valid ? '松开即可导入 PDF' : '请先完成配置'}</strong>
-            <span>{config?.valid ? '支持一次拖入多个文件' : '配置完成后才能导入论文'}</span>
-          </div>
-        </div>
-      ) : null}
-      <div className="toast-stack" aria-live="polite" role="status">
-        {toasts.map((toast) => (
-          <div className="toast" data-tone={toast.tone} key={toast.id}>{toast.text}</div>
-        ))}
-      </div>
       <OnboardingWizard
         config={config}
         open={onboardingOpen}
@@ -624,20 +490,6 @@ export function LocalWorkspace() {
         }}
       />
     </main>
-  );
-}
-
-function StepTrack({ steps }: { steps: LocalTaskStep[] }) {
-  return (
-    <div className="step-track" aria-label="处理阶段">
-      {steps.map((step) => (
-        <span
-          data-status={step.status}
-          key={step.step}
-          title={`${stepLabels[step.step] ?? step.step}：${formatStepStatus(step.status)}`}
-        />
-      ))}
-    </div>
   );
 }
 
@@ -741,7 +593,7 @@ function MetadataView({ content }: { content?: string }) {
     <div className="metadata-view">
       <div className="metadata-title">
         <span>论文信息</span>
-        <strong>{metadata.translatedTitle ?? metadata.title ?? '未命名论文'}</strong>
+        <strong>{metadata['标题'] ?? '未命名论文'}</strong>
       </div>
       <div className="metadata-grid">
         {rows.map((row) => (
@@ -965,17 +817,12 @@ function cleanMetadataValue(value: string): string {
 
 function createMetadataRows(metadata: Record<string, string>): MetadataRow[] {
   const candidates: Array<[keyof typeof metadata | string, string]> = [
-    ['title', '标题'],
-    ['paperTitle', '原文标题'],
-    ['translatedTitle', '中文标题'],
-    ['authors', '作者'],
-    ['year', '年份'],
-    ['journal', '期刊/会议'],
-    ['publisher', '出版社'],
-    ['doi', 'DOI'],
-    ['metadataSources', '元数据来源'],
-    ['keywords', '关键词'],
-    ['fieldsOfStudy', '研究领域']
+    ['标题', '标题'],
+    ['作者', '作者'],
+    ['年份', '年份'],
+    ['期刊', '期刊'],
+    ['DOI', 'DOI'],
+    ['关键词', '关键词']
   ];
 
   return candidates
@@ -996,11 +843,17 @@ function getPdfPreviewSrc(taskId: string): string {
 
 function getTaskCapabilities(task: LocalTask): string[] {
   const capabilities = ['PDF 解析', 'Obsidian 写入'];
-  if (task.result?.configSummary?.translationEnabled !== false) {
-    capabilities.push('AI 译文');
+  if (task.result?.bilingualPdfName) {
+    capabilities.push(task.result.swapped ? '双语配对（已交换）' : '双语 PDF');
   }
   if (task.result?.configSummary?.readingAssetsEnabled) {
     capabilities.push('AI 阅读材料');
+  }
+  if (task.result?.configSummary?.glossaryEnabled) {
+    capabilities.push(`术语实体 ${task.result.glossaryConceptCount ?? 0} 个`);
+  }
+  if (task.result?.mocAssignments?.length) {
+    capabilities.push(`MOC ${task.result.mocAssignments.length} 个`);
   }
   if (task.steps.some((step) => step.step === 'quality_check' && step.status === 'completed')) {
     capabilities.push('质量检查');
@@ -1011,23 +864,13 @@ function getTaskCapabilities(task: LocalTask): string[] {
   return capabilities;
 }
 
-function getTaskSummary(tasks: LocalTask[]): Record<TaskFilter, number> {
+function getTaskSummary(tasks: LocalTask[]) {
   return {
-    all: tasks.length,
-    active: tasks.filter((task) => task.status === 'queued' || task.status === 'running').length,
+    total: tasks.length,
+    running: tasks.filter((task) => task.status === 'queued' || task.status === 'running').length,
     completed: tasks.filter((task) => task.status === 'completed').length,
     failed: tasks.filter((task) => task.status === 'failed').length
   };
-}
-
-function isPdfFile(file: File): boolean {
-  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-}
-
-function matchesTaskFilter(task: LocalTask, filter: TaskFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'active') return task.status === 'queued' || task.status === 'running';
-  return task.status === filter;
 }
 
 function canRetryTask(task: LocalTask): boolean {
@@ -1039,20 +882,19 @@ function canDeleteTask(task: LocalTask): boolean {
 }
 
 function getTaskHint(task: LocalTask): string {
-  const time = task.updatedAt ? ` · ${formatRelativeTime(task.updatedAt)}` : '';
-  if (task.status === 'failed') {
-    const failedStep = task.steps.find((step) => step.status === 'failed');
-    return `${failedStep ? `失败于${stepLabels[failedStep.step] ?? failedStep.step}` : '处理失败'}${time}`;
+  if (task.error) {
+    return task.error;
   }
   if (task.status === 'completed') {
-    return task.result?.qualityStatus === 'needs_review'
-      ? `处理完成，需复核：${task.result.qualityWarningCount ?? 0} 条警告，详见论文目录中的质量报告`
-      : '处理完成';
+    if (task.result?.bilingualPdfName) {
+      return task.result.swapped ? '处理完成 · 已与原文交换角色' : '处理完成 · 已配对双语 PDF';
+    }
+    return '处理完成';
   }
   const activeStep = task.steps.find((step) => step.status === 'running')
     ?? task.steps.find((step) => step.status === 'pending');
   const stepText = activeStep ? stepLabels[activeStep.step] ?? activeStep.step : formatStatus(task.status);
-  return `${stepText} · ${formatPercent(task.progress)}${time}`;
+  return `${stepText} · ${formatPercent(task.progress)}${task.updatedAt ? ` · ${formatRelativeTime(task.updatedAt)}` : ''}`;
 }
 
 function formatPercent(value: number): string {

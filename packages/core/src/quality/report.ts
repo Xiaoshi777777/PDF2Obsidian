@@ -7,13 +7,8 @@ export interface QualityReport {
   warnings: string[];
   metrics: {
     originalHeadingCount: number;
-    translatedHeadingCount: number;
     originalImageCount: number;
-    translatedImageCount: number;
     missingImages: string[];
-    translatedChunkCount: number;
-    cacheHitCount: number;
-    translationSkipped: boolean;
     detectedSourceLanguage: string;
     autoLinkedReferenceCount: number;
     discoveredReferenceAliasCount: number;
@@ -22,16 +17,15 @@ export interface QualityReport {
     metadataCacheHits: string[];
     readingAssetCount: number;
     readingAssetCacheHitCount: number;
+    bilingualPdfName?: string | undefined;
+    glossaryConceptCount?: number | undefined;
+    mocAssignments: string[];
   };
 }
 
 export async function createQualityReport(input: {
   originalNotePath: string;
-  translatedNotePath: string;
   originalNote: string;
-  translatedNote: string;
-  translatedChunks: Array<{ cacheHit: boolean }>;
-  translationSkipped: boolean;
   detectedSourceLanguage: string;
   autoLinkedReferenceCount: number;
   discoveredReferenceAliasCount: number;
@@ -42,34 +36,22 @@ export async function createQualityReport(input: {
   readingAssets: Array<{
     cacheHit: boolean;
     warnings: string[];
-    failed?: boolean | undefined;
   }>;
+  bilingualPdfName?: string | undefined;
+  glossaryConceptCount?: number | undefined;
+  mocAssignments?: string[] | undefined;
   reportPath: string;
 }): Promise<QualityReport> {
   const warnings: string[] = [];
   // 质量报告不改变用户产物，只把结构差异和外部服务告警沉淀成机器可读 JSON。
   const originalHeadingCount = countHeadings(input.originalNote);
-  const translatedHeadingCount = countHeadings(input.translatedNote);
   const originalImageRefs = extractImageRefs(input.originalNote);
-  const translatedImageRefs = extractImageRefs(input.translatedNote);
-  const missingImages = [
-    ...(await findMissingImages(input.originalNotePath, originalImageRefs)),
-    ...(await findMissingImages(input.translatedNotePath, translatedImageRefs))
-  ];
+  const missingImages = await findMissingImages(input.originalNotePath, originalImageRefs);
 
   validateFrontmatter(input.originalNote, 'original', warnings);
-  validateFrontmatter(input.translatedNote, 'translated', warnings);
   // metadata/reading 的 warning 统一汇入报告，UI 可以直接显示“需要检查”的原因。
   warnings.push(...input.metadataWarnings.map((warning) => `Metadata warning: ${warning}`));
   warnings.push(...input.readingAssets.flatMap((asset) => asset.warnings.map((warning) => `Reading asset warning: ${warning}`)));
-
-  if (originalHeadingCount !== translatedHeadingCount) {
-    warnings.push(`Heading count mismatch: original=${originalHeadingCount}, translated=${translatedHeadingCount}`);
-  }
-
-  if (originalImageRefs.length !== translatedImageRefs.length) {
-    warnings.push(`Image count mismatch: original=${originalImageRefs.length}, translated=${translatedImageRefs.length}`);
-  }
 
   if (missingImages.length > 0) {
     warnings.push(`Missing image files: ${missingImages.length}`);
@@ -80,21 +62,19 @@ export async function createQualityReport(input: {
     warnings,
     metrics: {
       originalHeadingCount,
-      translatedHeadingCount,
       originalImageCount: originalImageRefs.length,
-      translatedImageCount: translatedImageRefs.length,
       missingImages,
-      translatedChunkCount: input.translatedChunks.length,
-      cacheHitCount: input.translatedChunks.filter((chunk) => chunk.cacheHit).length,
-      translationSkipped: input.translationSkipped,
       detectedSourceLanguage: input.detectedSourceLanguage,
       autoLinkedReferenceCount: input.autoLinkedReferenceCount,
       discoveredReferenceAliasCount: input.discoveredReferenceAliasCount,
       metadataFieldCount: input.metadataFieldCount,
       metadataSources: input.metadataSources,
       metadataCacheHits: input.metadataCacheHits,
-      readingAssetCount: input.readingAssets.filter((asset) => !asset.failed).length,
-      readingAssetCacheHitCount: input.readingAssets.filter((asset) => asset.cacheHit).length
+      readingAssetCount: input.readingAssets.length,
+      readingAssetCacheHitCount: input.readingAssets.filter((asset) => asset.cacheHit).length,
+      bilingualPdfName: input.bilingualPdfName,
+      glossaryConceptCount: input.glossaryConceptCount,
+      mocAssignments: input.mocAssignments ?? []
     }
   };
 
