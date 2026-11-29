@@ -108,16 +108,14 @@ async function listMarkdownFiles(root: string, excludeDirs: string[]): Promise<s
 
 function extractAliases(markdown: string, fileStem: string): string[] {
   const frontmatter = parseFrontmatter(markdown);
-  const title = typeof frontmatter.title === 'string' ? frontmatter.title : undefined;
-  const paperTitle = typeof frontmatter.paperTitle === 'string' ? frontmatter.paperTitle : undefined;
-  const translatedTitle = typeof frontmatter.translatedTitle === 'string' ? frontmatter.translatedTitle : undefined;
-  const aliases = extractFrontmatterAliases(frontmatter.aliases);
+  const title = typeof frontmatter['标题'] === 'string'
+    ? frontmatter['标题']
+    : typeof frontmatter.title === 'string' ? frontmatter.title : undefined;
+  const aliases = extractFrontmatterAliases(frontmatter['别名'] ?? frontmatter.aliases);
   const firstHeading = /^#{1,6}\s+(.+)$/m.exec(markdown)?.[1]?.trim();
 
   return Array.from(new Set([
     title,
-    paperTitle,
-    translatedTitle,
     firstHeading,
     fileStem,
     ...aliases

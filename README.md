@@ -1,116 +1,126 @@
-<div align="center">
+# PDF2Obsidian · 中文论文知识库工作台
 
-# PDF2Obsidian
+> 把一篇论文变成：**原文 Markdown + 中英对照 PDF + 中文阅读材料 + 可检索的知识网络**。
 
-**把论文 PDF 变成 Obsidian 里可读、可检索、可链接的中文笔记。**
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-10.x-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![local-first](https://img.shields.io/badge/local--first-2563eb)](https://github.com/Xiaoshi777777/PDF2Obsidian)
 
-本地优先 · 解析 + 翻译 + 阅读材料 + 元数据 + 双链，一次完成
+本项目是 [yeora26/PDF2Obsidian](https://github.com/yeora26/PDF2Obsidian) 的 fork，遵循其 MIT License，并保留上游版权与许可声明。我们保留 PDF 解析与 Obsidian 导出基础，把重点放在更适合中文精读和长期知识沉淀的工作流上。
 
-![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)
-![pnpm](https://img.shields.io/badge/pnpm-10.x-F69220?logo=pnpm&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-blue)
+## 这个 fork 的主线
 
-[快速开始](#快速开始) · [界面预览](#界面预览) · [工作原理](#工作原理) · [配置说明](#配置说明) · [文档](#文档)
+**不做全文翻译，改用“双语 PDF + 中文阅读材料”的双轨方案。**
 
-</div>
+- 原文由 MinerU 解析为 Markdown，保留标题、段落、图片和代码块等结构；表格与公式可按 MinerU 开关保留。
+- 中英对照阅读由 PDF2ZH 生成的双语 PDF 承担；程序可从 Zotero storage 自动配对并归档。
+- AI 只生成中文摘要、术语表、问答和一句话概括，让精力集中在精读、复习和知识连接上。
 
-![PDF2Obsidian 本地 Web 工作台：左侧任务列表，中间原文 PDF，右侧中文译文](docs/images/workbench-translation.jpg)
-
-PDF2Obsidian 是一个 local-first 的开源论文处理工具，用于把 PDF 转换为适合 Obsidian 阅读、检索和沉淀的 Markdown 知识库内容。
-
-它面向个人研究、论文精读、技术调研和知识管理场景，核心流程包括 PDF 解析、Markdown 规范化、论文元数据补全、全文翻译、阅读材料生成、自动双链、质量检查和 Obsidian 导出。
+## 核心工作流
 
 ```mermaid
 flowchart LR
-    A["📄 论文 PDF<br/>上传 / 拖入 / arXiv / DOI"] --> B["PDF2Obsidian<br/>本地 Web 或 CLI"]
-    B --> C["🔍 MinerU<br/>版面解析"]
-    B --> D["🤖 AI 服务<br/>DeepSeek / OpenAI 兼容 / Ollama"]
-    B --> E["🌐 CrossRef / OpenAlex<br/>元数据补全"]
-    B --> F["🗂️ Obsidian Vault<br/>译文 · 原文 · 索引页 · 阅读材料 · Bases"]
+  A[原文 PDF] --> B[MinerU 解析]
+  B --> C[原文 Markdown]
+  A --> D[PDF2ZH 双语配对]
+  D --> E[中英对照 PDF]
+  C --> F[摘要 / 术语 / 问答 / 概括]
+  C --> G[术语笔记 / MOC / 参考文献桩]
+  C --> H[引用上标 / 自动双链 / Bases]
+  E --> I[Obsidian 论文知识库]
+  F --> I
+  G --> I
+  H --> I
 ```
 
-## 特性
+## 我们的重点能力
 
-| | 能力 | 说明 |
-| --- | --- | --- |
-| 📥 | PDF 导入 | 单篇、批量、目录监听；Web 端支持多选、拖到窗口任意位置，或粘贴 arXiv ID / DOI / PDF 链接 |
-| 🔍 | MinerU 解析 | 本地服务、远程服务或官方 API 三种模式，保留标题、段落、图片、表格、代码块和公式 |
-| 🌏 | 中文译文 | DeepSeek、Cloudflare、OpenAI、OpenRouter 等 OpenAI 兼容服务或本地 Ollama，带重试和缓存 |
-| 📝 | 阅读材料 | 自动生成摘要、术语表和问答，方便精读和复习 |
-| 🏷️ | 元数据补全 | 从正文抽取论文信息，可通过 CrossRef、OpenAlex、EasyScholar 补全期刊与分区 |
-| 🔗 | 自动双链 | 扫描已有 Vault 内容，为正文中的概念建立 WikiLink |
-| 🗃️ | Obsidian 导出 | 译文、原文、索引页、图片资源和 Bases 数据库 |
-| ✅ | 质量报告 | 检查缺失图片、元数据和阅读材料，写入 `report.json` |
-| 🖥️ | 本地 Web 工作台 | 配置向导、任务队列、PDF 预览与结果预览，支持暗色模式和快捷键 |
-| ⌨️ | CLI 工作流 | 适合脚本化处理、批量导入和长期监听 inbox 目录 |
+| 能力 | 你会得到什么 |
+|------|--------------|
+| 双语 PDF 自动配对 | 上传原文后，从 Zotero storage 寻找带 PDF2ZH 标记的中英对照版并一并归档；误传双语版时自动交换角色。 |
+| 中文阅读材料 | 生成摘要、术语表、复习问答和一句话概括；概括写入索引页并汇入「全部文献 MOC」。 |
+| 中文 frontmatter + Bases | 索引页使用「标题、作者、年份、期刊、DOI、关键词、语言、类型、概括、MOC」等中文字段，便于中文检索和汇总。 |
+| 术语实体化 + MOC 知识地图 | 把术语写成共享概念笔记，按关键词自动归入主题 MOC，并通过自动双链连接多篇论文。 |
+| 引用与参考文献网络 | 将数字引用统一为 Obsidian 原生上标，为参考文献建立桩笔记和被引用反链；文献正式导入后可自动合并桩笔记。 |
+| 期刊指标与本地缓存 | 补充影响因子、五年影响因子、JCI、JCR/中科院分区及中文收录等级；同一期刊优先读取 SQLite 缓存，减少重复请求。 |
+| SiliconFlow 与备用 AI | Web 向导内置硅基流动预设，支持主服务失败时切换到备用 OpenAI 兼容服务或 Ollama。 |
 
-## 界面预览
+## 一次导入得到什么
 
-> 截图使用虚构的示例论文和任务数据。
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/workbench-reading.jpg" alt="阅读材料：摘要、术语表、问答"><br><sub><b>阅读材料</b>：摘要 / 术语表 / 问答，一键切换</sub></td>
-    <td width="50%"><img src="docs/images/workbench-metadata.jpg" alt="论文信息"><br><sub><b>论文信息</b>：标题、作者、DOI、来源与关键词</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/workbench-dark.jpg" alt="暗色模式"><br><sub><b>暗色模式</b>：跟随系统自动切换</sub></td>
-    <td><img src="docs/images/drag-and-drop.jpg" alt="拖入导入"><br><sub><b>拖入导入</b>：把 PDF 拖到窗口任意位置，可一次多个</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/onboarding.jpg" alt="首次启动向导"><br><sub><b>首次启动向导</b>：位置 → 解析 → AI → 输出四步完成配置</sub></td>
-    <td><img src="docs/images/settings.jpg" alt="本地设置"><br><sub><b>本地设置</b>：按处理能力一键切换功能组合</sub></td>
-  </tr>
-</table>
+```text
+<vault>/
+  <documentDir>/
+    论文标题/
+      论文标题.original.md
+      论文标题.index.md
+      原论文.pdf
+      原论文-双语.pdf         # 配对成功时生成；超长文件名会截断
+      摘要.md
+      术语表.md
+      问答.md
+      report.json
+      images/
+    参考文献/                 # 参考文献桩笔记
+    全部文献 MOC.md           # Dataview 文献总览
+    数据库.base               # Obsidian Bases
+  Glossary/                  # 共享术语概念笔记
+```
 
 ## 系统要求
 
-- Node.js >= 20.0.0
-- pnpm 10.x
-- MinerU 运行环境 / MinerU 官方 API
-- 可选：DeepSeek API Key
-- 可选：Ollama 本地模型服务
-- 可选：EasyScholar API Key
-- 一个本地 Obsidian Vault 目录
+- Node.js >= 20.0.0；SQLite 期刊指标缓存需要 Node.js >= 22.5.0。
+- pnpm 10.x。
+- MinerU 运行环境或 MinerU 官方 API。
+- 一个本地 Obsidian Vault；MOC 展示需要 Dataview 插件。
+- 可选：SiliconFlow、DeepSeek、其他 OpenAI 兼容服务或 Ollama，用于生成阅读材料。
+- 可选：EasyScholar SecretKey，用于补全期刊指标。
+- 可选：Zotero storage 与 PDF2ZH 双语 PDF，用于自动配对中英对照版。
 
 ## 快速开始
 
-**1. 安装依赖**
+安装依赖：
 
 ```bash
 pnpm install
 ```
 
-**2. 复制配置模板**
+复制配置模板：
 
 ```bash
 cp pdf2obsidian.config.example.yaml pdf2obsidian.config.yaml
 ```
 
-**3. 编辑配置**（至少填写 Vault 路径；也可以跳过这步，启动 Web 后用首次启动向导填写）
+编辑配置：
 
 ```yaml
 vault:
-  # macOS 示例；Windows 写成 C:\Users\your-name\Documents\Obsidian Vault
-  path: /Users/your-name/Documents/Obsidian Vault
-  # Vault 内存放论文的目录
+  # macOS 示例（Windows 注释掉这一行）
+  # path: /Users/your-name/Documents/Obsidian Vault
+  # Windows 示例（macOS 注释掉这一行）
+  path: C:\Users\your-name\Documents\Obsidian Vault
+  # 二级目录
   documentDir: Thesis
   # 图片资源目录名
   imageDirName: images
 ```
 
-**4. 启动本地 Web 工作台**，打开 <http://localhost:3000>
+运行单篇导入：
+
+```bash
+pnpm dev:cli import paper.pdf
+```
+
+启动本地 Web 工作台：
 
 ```bash
 pnpm dev:oss
 ```
 
-**或者用命令行导入单篇论文**
+默认地址：
 
-```bash
-pnpm dev:cli import paper.pdf
+```text
+http://localhost:3000
 ```
 
 ## 本地 Web 工作台
@@ -121,21 +131,26 @@ pnpm dev:cli import paper.pdf
 PDF2OBSIDIAN_CONFIG=/path/to/pdf2obsidian.config.yaml pnpm dev:oss
 ```
 
-页面分为三栏：
+主要能力：
 
-| 左栏 | 中栏 | 右栏 |
-| --- | --- | --- |
-| 上传 / 拖入 / 链接导入，任务列表按 全部 · 处理中 · 完成 · 失败 筛选，每个任务显示各阶段进度，失败可重试 | 原 PDF 预览；配置未完成时显示配置引导 | 译文、阅读材料（摘要 / 术语表 / 问答）、论文信息、Bases |
+- 可视化配置 Vault、MinerU、AI 服务和输出增强。
+- 选择单个 PDF 上传，或粘贴 PDF 链接导入。
+- 左侧查看任务列表、状态和删除操作。
+- 中间预览原 PDF。
+- 右侧查看原文笔记、阅读材料、Obsidian 文件和 Bases 内容。
+- 自动保存本地任务记录。
 
-快捷键：
+本地 Web 的上传文件默认放在：
 
-| 按键 | 作用 |
-| --- | --- |
-| `/` | 聚焦链接输入框 |
-| `↑` / `↓` | 在当前筛选的任务之间切换 |
-| `Esc` | 退出输入框 |
+```text
+.pipeline/desktop-web/uploads
+```
 
-本地 Web 的上传文件默认放在 `.pipeline/desktop-web/uploads`，任务索引放在 `.pipeline/desktop-web/tasks/tasks.json`（与 CLI 的任务记录相互独立）。
+任务索引默认放在：
+
+```text
+.pipeline/desktop-web/tasks/tasks.json
+```
 
 ## CLI 用法
 
@@ -234,43 +249,38 @@ mineru:
 
 常用字段：
 
-- `mode`：解析模式，`official` 使用 MinerU 官方 API，`local` 连接 `apiUrl` 上的 MinerU HTTP 服务，`cli` 直接运行本地 `command`。
-- `backend`：解析后端，`pipeline`（常规）或 `vlm-http-client`（VLM 高精度）。
-- `apiUrl`：本地或远程 MinerU 服务地址（`mode` 为 `local` 时生效）。
-- `command`：本地 MinerU 命令路径（`mode` 为 `cli` 时生效）。
+- `mode`：解析模式，`official` 使用 MinerU 官方 API，`local` 连接本地服务。
+- `backend`：解析后端，常用 `pipeline`（常规）或 `vlm-http-client`（VLM 高精度），也支持 `hybrid-http-client`、`vlm-auto-engine` 和 `hybrid-auto-engine`。
+- `apiUrl`：本地或远程 MinerU 服务地址（`mode` 为 `local` 时必需）。
+- `command`：本地 MinerU 命令路径，仅用于 `mode: cli`；`mode: local` 需要可用的 HTTP `apiUrl`。
 - `method`：解析方案，`auto`、`txt` 或 `ocr`。
 - `modelVersion`：官方 API 云端模型版本，`vlm`（高精度）或 `pipeline`（常规），仅 `mode` 为 `official` 时生效。
 - `apiTokenEnv`：官方 API Token 或环境变量名，仅 `mode` 为 `official` 时生效。
 - `formula`、`table`、`imageAnalysis`：公式、表格和图片分析开关。
 
-### 翻译
+### AI 服务
+
+AI 服务只用于生成阅读材料（摘要、术语表、问答），不生成全文译文；中英对照阅读由配对的双语 PDF 承担。
 
 ```yaml
 translation:
-  enabled: true
   provider: openai-compatible
   preset: deepseek
   model: deepseek-v4-flash
   baseUrl: https://api.deepseek.com
   apiKeyEnv: DEEPSEEK_API_KEY
-  chunkCharLimit: 24000
-  cacheDir: .pipeline/core-cache
-  maxRetries: 3
-  systemPrompt: '你是专业技术文档译者...'
 ```
 
-- `enabled`：是否启用正文翻译，设为 `false` 可跳过翻译步骤。
 - `provider`：模型调用协议，支持 `openai-compatible` 或 `ollama`。
-- `preset`：OpenAI 兼容服务预设，支持 `deepseek`、`cloudflare`、`openai`、`openrouter` 或 `custom`。
-- `systemPrompt`：自定义翻译提示词，按需修改。
+- `preset`：OpenAI 兼容服务预设，支持 `deepseek`、`siliconflow`、`cloudflare`、`openai`、`openrouter` 或 `custom`。
+- `fallback`：可选，备用 AI 服务，主服务调用失败时自动切换。
 
-DeepSeek、Cloudflare Workers AI、OpenAI 和 OpenRouter 共用 OpenAI 兼容客户端，只需配置对应的模型、Base URL 和 API Key。旧配置中的 `provider: deepseek` 会自动迁移。
+SiliconFlow、DeepSeek、Cloudflare Workers AI、OpenAI 和 OpenRouter 共用 OpenAI 兼容客户端，只需配置对应的模型、Base URL 和 API Key。旧配置中的 `provider: deepseek` 会自动迁移。
 
 Cloudflare Workers AI 示例：
 
 ```yaml
 translation:
-  enabled: true
   provider: openai-compatible
   preset: cloudflare
   model: "@cf/qwen/qwen3-30b-a3b-fp8"
@@ -321,7 +331,46 @@ readingAssets:
 - `enabled`：是否生成阅读材料。
 - `systemPrompt`：自定义阅读材料提示词，按需修改。
 
-启用后会额外生成摘要、术语表和问答，这些内容会调用已配置的 AI 服务。
+启用后会额外生成摘要、术语表和问答（均为简体中文，术语表保留英文术语），这些内容会调用已配置的 AI 服务。
+
+### Zotero 与知识网络
+
+```yaml
+zotero:
+  # Zotero 数据目录下的 storage 目录，留空则跳过双语配对
+  storageDir: /path/to/Zotero/data/storage
+
+pairing:
+  enabled: true
+  markers: [side_by_side, dual, cut, compare, 双语, 对照, bilingual, zh]
+  minScore: 0.5
+
+glossary:
+  enabled: true
+  dirName: Glossary
+
+references:
+  dirName: 参考文献
+
+mocs:
+  enabled: true
+  allPapersEnabled: true
+  allPapersFileName: 全部文献 MOC
+  definitions:
+    - name: 检索增强生成
+      keywords: [RAG, retrieval]
+
+graphColors:
+  enabled: true
+  writeNoteFileName: 图谱配色说明.md
+```
+
+- `zotero.storageDir`：Zotero 数据目录下的 `storage` 子目录。上传原文 PDF 时，程序会在其中扫描一级子目录，寻找文件名带标记（如 PDF2ZH 生成的 `-side_by_side`）的对照 PDF，一并复制进论文目录；上传的是双语 PDF 时自动与原文交换角色。直接平铺在 `storage` 根目录的 PDF 不会被扫描。
+- `pairing.markers`：双语 PDF 文件名标记，命中任一即认为是对照版；`minScore` 是文件名相似度阈值（0-1）。
+- `glossary`：把术语表中的概念写成独立笔记（frontmatter 带 `类型: glossary`），多篇论文共享同一概念笔记，形成反链聚合。
+- `references`：为解析出的每条参考文献生成桩笔记（frontmatter 带 `类型: 参考文献`），作为引用双链的落点；`dirName` 是桩笔记目录（相对 `vault.documentDir`）。当某篇被引文献被真正导入时，标题高度相似的桩会自动合并进论文索引并删除（桩提升）。
+- `mocs`：生成 Dataview 主题地图笔记；`definitions` 中关键词命中论文标题、关键词、领域或概念名即归入对应 MOC，索引页同时写入 `MOC` frontmatter。
+- `graphColors`：向 `.obsidian/graph.json` 追加 Color Groups（蓝=论文、绿=概念、黄=主题地图），并首次写入配色说明笔记。
 
 ### 质量检查
 
@@ -349,13 +398,16 @@ metadata:
     easyScholar:
       enabled: true
       baseUrl: https://www.easyscholar.cc/open/getPublicationRank
+      # API Key（直接填写时优先于下面的环境变量名）
+      # secretKey: xxx
       secretKeyEnv: EASYSCHOLAR_SECRET_KEY
   overrides: {}
 ```
 
 - `enrichFromMarkdown`：从 Markdown 正文启发式提取标题、作者、年份、DOI 等。
-- `online`：通过 CrossRef 和 OpenAlex API 在线补全元数据（默认关闭，上例为开启写法）。
-- `journalMetrics`：期刊指标补全（影响因子、JCR 分区、中科院分区等），通过 EasyScholar API 查询并缓存到本地 SQLite（`easyScholar.enabled` 默认关闭，需要 SecretKey）。
+- `online`：通过 CrossRef 和 OpenAlex API 在线补全元数据。
+- `journalMetrics`：期刊指标补全（影响因子、五年影响因子、JCI、JCR 分区、中科院分区）。按「本地 SQLite 缓存 → EasyScholar API」的顺序取值，EasyScholar 结果会写回本地 SQLite，同一期刊只查一次。中文期刊的等级另用一行「中文收录」（北大核心 / CSSCI / CSCD / 科技核心，有值才输出）体现，因为这些指标都是 SCI 口径、不覆盖中文刊。
+- `journalMetrics.easyScholar`：调用 EasyScholar 查询期刊指标，需要密钥——直接填 `secretKey`，或用环境变量名 `secretKeyEnv`（环境变量里放 Key 原文，配置里只写变量名）。没有密钥且本地缓存、手动覆盖中也无值时，这几行会显示「未获取」。
 - `overrides`：按论文 slug 手动覆盖元数据字段。
 
 ### Obsidian
@@ -379,50 +431,33 @@ obsidian:
 
 `database` 会生成 Obsidian Bases 数据库文件。
 
-## 工作原理
+## 处理流水线
 
-### 处理流水线
+每篇 PDF 会经过以下阶段：
 
-每篇 PDF 依次经过六个阶段，Web 任务卡片上的进度条就对应这六段：
-
-```mermaid
-flowchart LR
-    U["upload<br/>读取论文"] --> M["mineru<br/>提取内容"] --> N["normalize<br/>整理结构"] --> T["translate<br/>生成译文"] --> O["obsidian_export<br/>写入笔记"] --> Q["quality_check<br/>质量检查"]
-    O -.-> MD[("元数据补全<br/>CrossRef / OpenAlex")]
-    O -.-> RA[("阅读材料<br/>摘要 · 术语表 · 问答")]
-    O -.-> AL[("自动双链<br/>Bases 数据库")]
+```text
+upload -> pair -> mineru -> normalize -> obsidian_export -> quality_check
 ```
 
-- `upload`：读取输入 PDF，计算文件哈希。
+含义：
+
+- `upload`：检查输入路径是否为文件。
+- `pair`：在 Zotero storage 中寻找中英对照 PDF（可配置关闭），确定有效原文后计算文件哈希。
 - `mineru`：调用 MinerU 解析 PDF。
 - `normalize`：整理 Markdown、图片路径和论文基础信息。
-- `translate`：按块翻译正文，或在中文文档 / 关闭翻译时跳过。
-- `obsidian_export`：写入 Vault，生成索引和相关 Markdown 文件。
+- `obsidian_export`：写入 Vault，生成索引、术语概念笔记、MOC 与图谱配色。
 - `quality_check`：检查产物质量并写出报告。
-
-元数据补全、自动双链和阅读材料在译文生成后、写入笔记前完成。翻译、阅读材料和在线元数据都有本地缓存；任务失败后重试会跳过已完成的阶段，其余步骤依靠缓存避免重复调用付费接口。
 
 ## 输出产物
 
 一次成功导入通常会生成：
 
-```mermaid
-flowchart TB
-    V["&lt;vault&gt;/&lt;documentDir&gt;/"] --> P["&lt;paper-slug&gt;/"]
-    V --> DB["数据库.base<br/>Bases 数据库"]
-    P --> I["*.index.md<br/>索引页：元信息 · PDF 链接 · 阅读材料"]
-    P --> Z["*.zh.md<br/>中文译文"]
-    P --> OR["*.original.md<br/>原文"]
-    P --> R["摘要.md · 术语表.md · 问答.md"]
-    P --> IMG["images/"]
-    P --> REP["report.json<br/>质量报告"]
-```
-
 ```text
 <vault>/<documentDir>/<paper-slug>/
-  <paper-slug>.zh.md
-  <paper-slug>.index.md
   <paper-slug>.original.md
+  <paper-slug>.index.md
+  <原 PDF 名>.pdf
+  <原 PDF 名>-双语.pdf     # 配对到的中英对照 PDF（可选）
   摘要.md
   术语表.md
   问答.md
@@ -438,36 +473,25 @@ flowchart TB
 
 产物说明：
 
-- `*.zh.md`：中文译文或中文原文。
-- `*.index.md`：论文索引页，包含元信息、PDF 链接、阅读材料和自动关联。
 - `*.original.md`：原文 Markdown。
-- `摘要.md`：核心观点摘要。
-- `术语表.md`：关键术语和上下文解释。
-- `问答.md`：面向复习的问题与答案。
+- `*.index.md`：论文索引页，包含元信息、原文与双语 PDF 链接、阅读材料、MOC 归类和自动关联。
+- `*.pdf` / `*-双语.pdf`：原文 PDF 与配对的中英对照 PDF。
+- `摘要.md`：核心观点摘要（中文）。
+- `术语表.md`：术语（保留英文原文）、中文译名、上下文解释与 `[[概念名]]` 链接。
+- `问答.md`：面向复习的中文问答，按第一性原理五维拆解（Task/Challenge/Insight & Novelty/局限与选题/思路追溯）并附 3 条记忆问答。
 - `report.json`：质量检查报告。
 - `images/`：从 PDF 中提取并改写链接后的图片资源。
 
-## Monorepo 结构
+启用知识网络后还会生成：
 
-```mermaid
-flowchart TB
-    subgraph apps
-        CLI["apps/cli<br/>命令行入口"]
-        WEB["apps/desktop-web<br/>本地 Web 工作台（Next.js）"]
-    end
-    subgraph packages
-        PIPE["pipeline<br/>importPdf 主流水线"]
-        TASKS["tasks<br/>任务状态 · 批量 · 监听 · 重试"]
-        CORE["core<br/>配置 · Markdown · 元数据 · Obsidian · 质量报告 · 阅读材料"]
-        PROV["providers<br/>OpenAI 兼容 · Ollama"]
-    end
-    CLI --> TASKS --> PIPE
-    CLI --> PIPE
-    WEB --> PIPE
-    TASKS --> CORE
-    PIPE --> CORE
-    CORE --> PROV
+```text
+<vault>/<glossary.dirName>/<概念名>.md             # 术语概念笔记（多篇论文共享，反链聚合）
+<vault>/<documentDir>/<references.dirName>/<文献标题 slug>.md  # 参考文献桩笔记（引用双链落点）
+<vault>/<documentDir>/<MOC 名> MOC.md              # Dataview 主题地图笔记
+<vault>/图谱配色说明.md                             # 图谱配色说明（仅首次）
 ```
+
+## Monorepo 结构
 
 ```text
 apps/
@@ -482,6 +506,10 @@ packages/
 
 docs/              # 项目文档
 ```
+
+## 开发文档
+
+- [Obsidian 后处理技术说明](docs/obsidian-post-processing.md)：引用上标规范化、正文自动双链、阅读材料生成与修复脚本的设计说明。
 
 ## 开发命令
 
@@ -519,21 +547,21 @@ pnpm build:oss
 
 默认运行过程中会产生以下本地目录或文件：
 
+常见目录如下（实际值以配置为准）：
+
 ```text
 .pipeline/
   mineru/
   tasks/
   inbox/
-  downloads/
-  core-cache/          # 翻译与在线元数据缓存
-  core-assets-cache/   # 阅读材料缓存
-  journal-metrics.sqlite
-  desktop-web/         # uploads/、downloads/、tasks/tasks.json
+  core-assets-cache/          # 代码默认；配置示例使用 reading-assets-cache/
+  core-cache/                 # 代码默认；配置示例使用 metadata-cache/
+  desktop-web/
+    uploads/
+    tasks/tasks.json
 ```
 
-配置中的相对路径按配置文件所在目录解析，所以默认都在配置文件旁的 `.pipeline/` 下。
-
-这些目录用于解析中间产物、任务状态、缓存和本地上传文件。它们不应该提交到 Git。
+这些目录用于解析中间产物、任务状态、缓存和本地上传文件，不应提交到 Git。大多数相对路径按进程工作目录解析；通过 `pnpm --filter` 启动 Web 时，核心缓存可能出现在 `apps/desktop-web/.pipeline/` 下。Web 上传文件和任务索引由 `apps/desktop-web/lib/paths.ts` 固定到仓库根目录的 `.pipeline/desktop-web/`。
 
 ## 常见问题
 
@@ -547,12 +575,12 @@ pdf2obsidian.config.yaml
 
 或者通过 `--config` / `PDF2OBSIDIAN_CONFIG` 指定路径。
 
-### DeepSeek 报 API Key 错误
+### AI 服务报 API Key 错误
 
 检查配置中的 `translation.apiKeyEnv`，并确认环境变量已设置：
 
 ```bash
-echo $DEEPSEEK_API_KEY
+test -n "$DEEPSEEK_API_KEY" && echo "DEEPSEEK_API_KEY 已设置"
 ```
 
 ### Ollama 无法连接
@@ -583,11 +611,6 @@ metadata:
 - `vault.documentDir` 是否在目标 Vault 内。
 - `vault.imageDirName` 是否与产物中的图片路径一致。
 - MinerU 是否成功提取图片。
-
-## 文档
-
-- [技术文档索引](docs/zh/README.md)（[English](docs/en/README.md)）：系统设计、安装配置与使用指南、术语表、PDF 导入流水线专题。
-- 编码代理（Claude Code、Codex 等）从 [AGENTS.md](AGENTS.md) 开始阅读。
 
 ## 致谢
 

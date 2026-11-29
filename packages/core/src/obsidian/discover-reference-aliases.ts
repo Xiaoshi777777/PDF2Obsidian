@@ -255,9 +255,7 @@ function parseFrontmatter(markdown: string): FrontmatterParts {
 function extractTitles(frontmatter: Record<string, unknown>, markdown: string, fileStem: string): string[] {
   const firstHeading = /^#{1,6}\s+(.+)$/m.exec(markdown)?.[1]?.trim();
   return [
-    asString(frontmatter.title),
-    asString(frontmatter.paperTitle),
-    asString(frontmatter.translatedTitle),
+    asString(frontmatter['标题']) ?? asString(frontmatter.title),
     firstHeading,
     fileStem,
     ...extractAliases(frontmatter)
@@ -265,7 +263,7 @@ function extractTitles(frontmatter: Record<string, unknown>, markdown: string, f
 }
 
 function extractAliases(frontmatter: Record<string, unknown>): string[] {
-  const value = frontmatter.aliases;
+  const value = frontmatter['别名'] ?? frontmatter.aliases;
   if (Array.isArray(value)) {
     return value.filter((item): item is string => typeof item === 'string');
   }
@@ -274,7 +272,8 @@ function extractAliases(frontmatter: Record<string, unknown>): string[] {
 }
 
 function extractFrontmatterYear(frontmatter: Record<string, unknown>): number | undefined {
-  return typeof frontmatter.year === 'number' ? frontmatter.year : undefined;
+  const value = frontmatter['年份'] ?? frontmatter.year;
+  return typeof value === 'number' ? value : undefined;
 }
 
 function asString(value: unknown): string | undefined {
@@ -347,7 +346,7 @@ async function appendAliasToNote(path: string, alias: string): Promise<void> {
   const parts = parseFrontmatter(markdown);
   const aliases = Array.from(new Set([...extractAliases(parts.data), alias]));
   parts.data.aliases = aliases;
-  await writeFile(path, `---\n${YAML.stringify(parts.data).trim()}\n---\n\n${parts.body.trimStart()}`, 'utf8');
+  await writeFile(path, `---\n${YAML.stringify(parts.data).trim()}\n---\n\n${parts.body.trim()}\n`, 'utf8');
 }
 
 function normalizeObsidianTarget(target: string): string {

@@ -7,14 +7,16 @@ import {
   getSupportedMineruBackend,
   getWorkflowMode,
   getValue,
+  parseMocDefinitions,
+  serializeMocDefinitions,
   setNestedValue,
   updateProvider,
   workflowModes,
   type ConfigData,
   type WorkflowMode
 } from './shared/config-utils';
-import { ModeCard, SecretField, SelectField, TextField, ToggleField } from './shared/form-fields';
-import { aiServiceOptions, aiServicePresets, applyAiService, getAiServiceId } from './shared/ai-service-presets';
+import { ModeCard, SecretField, SelectField, TextAreaField, TextField, ToggleField } from './shared/form-fields';
+import { aiServiceOptions, aiServicePresets, applyAiService, applyFallbackAiService, getAiServiceId, getFallbackAiServiceId } from './shared/ai-service-presets';
 
 interface ConfigResponse {
   data: ConfigData;
@@ -124,10 +126,14 @@ function ConfigForm({
   const mineruMode: string = getValue(data, 'mineru.mode', 'local');
   const serviceId = getAiServiceId(data);
   const service = aiServicePresets[serviceId];
-  const translationEnabled = getValue(data, 'translation.enabled', true);
+  const fallbackServiceId = getFallbackAiServiceId(data);
+  const fallbackService = aiServicePresets[fallbackServiceId];
   const metadataOnlineEnabled = getValue(data, 'metadata.online.enabled', false);
   const readingAssetsEnabled = getValue(data, 'readingAssets.enabled', true);
-  const needsAiConfig = translationEnabled || readingAssetsEnabled;
+  const pairingEnabled = getValue(data, 'pairing.enabled', true);
+  const glossaryEnabled = getValue(data, 'glossary.enabled', true);
+  const mocsEnabled = getValue(data, 'mocs.enabled', true);
+  const needsAiConfig = readingAssetsEnabled;
   const workflowMode = getWorkflowMode(data);
   const enabledCapabilities = getEnabledCapabilityLabels(data);
 
@@ -211,10 +217,9 @@ function ConfigForm({
         <div className="settings-group-title">
           <div>
             <h3>AI 服务</h3>
-            <p>翻译和阅读材料共用这里的 AI 服务；支持 OpenAI 兼容接口和 Ollama 本地模型。</p>
+            <p>生成阅读材料（摘要、术语表、问答）调用这里的 AI 服务；支持 OpenAI 兼容接口和 Ollama 本地模型。</p>
           </div>
         </div>
-        <ToggleField label="启用正文翻译" checked={translationEnabled} onChange={(value) => onChange('translation.enabled', value)} />
         {needsAiConfig ? (
           <>
             <div className="field-grid">
@@ -228,11 +233,57 @@ function ConfigForm({
                 <TextField label="或环境变量名" placeholder={service.apiKeyEnvPlaceholder} value={getValue(data, 'translation.apiKeyEnv', '')} onChange={(value) => onChange('translation.apiKeyEnv', value)} />
               </div>
             ) : null}
+            <details className="advanced-fields fallback-ai">
+              <summary>备用 AI 服务（主服务不可用时自动切换）</summary>
+              <div className="field-grid">
+                <SelectField label="备用服务" value={fallbackServiceId} options={aiServiceOptions} onChange={(value) => applyFallbackAiService(value, onChange)} />
+                <TextField label="备用模型" placeholder={fallbackService.modelPlaceholder} value={getValue(data, 'translation.fallback.model', '')} onChange={(value) => onChange('translation.fallback.model', value)} />
+              </div>
+              <TextField label="备用 Base URL" placeholder={fallbackService.baseUrlPlaceholder} value={getValue(data, 'translation.fallback.baseUrl', '')} onChange={(value) => onChange('translation.fallback.baseUrl', value)} />
+              {fallbackService.provider === 'openai-compatible' ? (
+                <div className="field-grid">
+                  <SecretField label={fallbackService.apiKeyLabel} placeholder="sk-..." value={getValue(data, 'translation.fallback.apiKey', '')} onChange={(value) => onChange('translation.fallback.apiKey', value)} />
+                  <TextField label="或环境变量名" placeholder={fallbackService.apiKeyEnvPlaceholder} value={getValue(data, 'translation.fallback.apiKeyEnv', '')} onChange={(value) => onChange('translation.fallback.apiKeyEnv', value)} />
+                </div>
+              ) : null}
+            </details>
           </>
         ) : (
-          <p className="muted-note">正文翻译和阅读材料都关闭后，不会调用 AI 服务。</p>
+          <p className="muted-note">阅读材料关闭后，不会调用 AI 服务。</p>
         )}
-        {!translationEnabled && readingAssetsEnabled ? <p className="cost-note">正文翻译已关闭，但阅读材料仍会调用 AI。</p> : null}
+      </section>
+
+      <section className="settings-group">
+        <div className="settings-group-title">
+          <div>
+            <h3>Zotero 与知识网络</h3>
+            <p>自动配对中英对照 PDF，并通过术语实体、MOC 与图谱配色串联论文。</p>
+          </div>
+        </div>
+        <ToggleField label="自动配对双语 PDF" checked={pairingEnabled} onChange={(value) => onChange('pairing.enabled', value)} />
+        {pairingEnabled ? (
+          <TextField label="Zotero storage 目录" placeholder="D:\Zotero\data\storage" value={getValue(data, 'zotero.storageDir', '')} onChange={(value) => onChange('zotero.storageDir', value)} />
+        ) : null}
+        <ToggleField label="术语实体化（概念笔记）" checked={glossaryEnabled} onChange={(value) => onChange('glossary.enabled', value)} />
+        {glossaryEnabled ? (
+          <TextField label="概念笔记目录名" placeholder="Glossary" value={getValue(data, 'glossary.dirName', 'Glossary')} onChange={(value) => onChange('glossary.dirName', value)} />
+        ) : null}
+        <ToggleField label="MOC 知识地图" checked={mocsEnabled} onChange={(value) => onChange('mocs.enabled', value)} />
+        {mocsEnabled ? (
+          <>
+            <div className="toggle-grid">
+              <ToggleField label="生成「全部文献」MOC" checked={getValue(data, 'mocs.allPapersEnabled', true)} onChange={(value) => onChange('mocs.allPapersEnabled', value)} />
+            </div>
+            <TextField label="全部文献 MOC 文件名" placeholder="全部文献 MOC" value={getValue(data, 'mocs.allPapersFileName', '全部文献 MOC')} onChange={(value) => onChange('mocs.allPapersFileName', value)} />
+            <TextAreaField
+              label="自定义 MOC（每行：名称 | 关键词1,关键词2）"
+              placeholder={'检索增强生成 | RAG, retrieval\n多模态学习 | multimodal, VLM'}
+              value={serializeMocDefinitions(getValue(data, 'mocs.definitions', []))}
+              onChange={(value) => onChange('mocs.definitions', parseMocDefinitions(value))}
+            />
+          </>
+        ) : null}
+        <ToggleField label="图谱配色（按类型着色）" checked={getValue(data, 'graphColors.enabled', true)} onChange={(value) => onChange('graphColors.enabled', value)} />
       </section>
 
       <section className="settings-group">
@@ -272,10 +323,9 @@ function normalizeSettingsData(data: ConfigData): ConfigData {
 function getSettingsIssues(data: ConfigData): string[] {
   const issues: string[] = [];
   const mineruMode = getValue<string>(data, 'mineru.mode', 'local');
-  const translationEnabled = getValue(data, 'translation.enabled', true);
   const readingAssetsEnabled = getValue(data, 'readingAssets.enabled', true);
   const translationProvider = getValue<string>(data, 'translation.provider', 'openai-compatible');
-  const needsAiConfig = translationEnabled || readingAssetsEnabled;
+  const needsAiConfig = readingAssetsEnabled;
 
   if (!getValue(data, 'vault.path', '').trim()) {
     issues.push('填写 Obsidian Vault 路径');

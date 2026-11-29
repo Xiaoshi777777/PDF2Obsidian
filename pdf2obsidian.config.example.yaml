@@ -1,7 +1,6 @@
 # ─────────────────────────────────────────────
 # PDF2Obsidian 配置模板
 # 复制为 pdf2obsidian.config.yaml 后按需修改
-# 配置中的相对路径（.pipeline/... 等）按本配置文件所在目录解析
 # ─────────────────────────────────────────────
 
 # Obsidian Vault 存放位置和目录约定
@@ -15,11 +14,11 @@ vault:
 
 # MinerU PDF 解析服务配置
 mineru:
-  # 本地 MinerU 命令路径（mode 为 cli，或 local 未配置 apiUrl 时使用）
+  # 本地 MinerU 命令路径（仅 mode 为 local 时生效）
   command: ./.venv-mineru/bin/mineru
   # MinerU 解析中间产物输出目录
   outputDir: .pipeline/mineru
-  # 解析模式: "official"（MinerU 官方 API）| "local"（连接 apiUrl 上的 MinerU HTTP 服务）| "cli"（直接运行本地 command）
+  # 解析模式: "official"（MinerU 官方 API）| "local"（本地 HTTP 服务）
   mode: official
   # 解析后端: "pipeline"（常规流水线）| "vlm-http-client"（VLM 高精度）
   backend: pipeline
@@ -41,44 +40,84 @@ mineru:
   # 图片分析开关（调用 VLM 分析图片内容）
   imageAnalysis: false
 
-# AI 翻译配置
+# AI 服务配置（生成摘要、术语表、问答时调用；不生成全文译文）
 translation:
-  # 是否启用正文翻译（设为 false 可跳过翻译步骤）
-  enabled: true
   # 模型调用协议: "openai-compatible" | "ollama"
   provider: openai-compatible
-  # OpenAI 兼容服务预设，用于标识具体服务和改善配置界面
-  preset: deepseek
-  # 模型名称，DeepSeek 推荐 deepseek-v4-flash，Ollama 推荐 qwen2.5:14b
-  model: deepseek-v4-flash
+  # OpenAI 兼容服务预设: deepseek | siliconflow | cloudflare | openai | openrouter | custom
+  preset: siliconflow
+  # 模型名称，硅基流动推荐 deepseek-ai/DeepSeek-V3.2，Ollama 推荐 qwen2.5:14b
+  model: deepseek-ai/DeepSeek-V3.2
   # API 地址，Ollama 通常是 http://127.0.0.1:11434
-  baseUrl: https://api.deepseek.com
+  baseUrl: https://api.siliconflow.cn/v1
   # API Key（直接填写，优先级高于 apiKeyEnv）
   # apiKey: sk-...
   # API Key 的环境变量名（推荐方式，避免明文写入配置）
-  apiKeyEnv: DEEPSEEK_API_KEY
-  # 每个翻译分块的最大字符数
-  chunkCharLimit: 24000
-  # 翻译缓存目录（命中缓存可避免重复调用 LLM）
-  cacheDir: .pipeline/core-cache
-  # 翻译失败时的最大重试次数
-  maxRetries: 3
-  # 自定义翻译提示词（按需修改，不填使用默认值）
-  systemPrompt: '你是专业技术文档译者。
+  apiKeyEnv: SILICONFLOW_API_KEY
+  # 备用 AI 服务：主服务调用失败时自动切换（可选）
+  fallback:
+    provider: openai-compatible
+    preset: deepseek
+    model: deepseek-v4-flash
+    baseUrl: https://api.deepseek.com
+    # apiKey: sk-...
+    apiKeyEnv: DEEPSEEK_API_KEY
 
-    任务：将 Markdown 从原语言翻译为简体中文。
+# Zotero 集成：上传原文 PDF 时在 Zotero storage 中寻找中英对照 PDF
+zotero:
+  # Zotero 数据目录下的 storage 目录（每条文献一个 8 字符子目录），留空则跳过扫描
+  storageDir: /path/to/Zotero/data/storage
 
-    要求：
+# 双语 PDF 配对策略
+pairing:
+  enabled: true
+  # 双语 PDF 文件名标记（命中任一即认为是 PDF2ZH 产物）
+  markers:
+  - side_by_side
+  - dual
+  - cut
+  - compare
+  - 双语
+  - 对照
+  - bilingual
+  - zh
+  # 文件名相似度阈值（0-1），低于该值不采纳配对
+  minScore: 0.5
 
-    1. 仅输出翻译后的 Markdown。
+# 术语实体化：把术语表中的概念写成独立笔记，通过 [[概念名]] 双链串联多篇论文
+glossary:
+  enabled: true
+  # 概念笔记目录（相对于 Vault 根目录）
+  dirName: Glossary
 
-    2. 保留 Markdown 标题层级、链接、图片路径、表格、代码块、LaTeX 公式。
+# 参考文献桩：为解析出的每条参考文献生成桩笔记，作为引用双链的落点
+references:
+  # 桩笔记目录（相对于 vault.documentDir）
+  dirName: 参考文献
 
-    3. 不翻译代码、变量名、文件路径、URL。
+# MOC 知识地图：按关键词自动把论文归入主题地图笔记
+mocs:
+  enabled: true
+  # 是否生成「全部文献」MOC
+  allPapersEnabled: true
+  # 全部文献 MOC 文件名
+  allPapersFileName: 全部文献 MOC
+  # 自定义 MOC：关键词命中（标题/关键词/领域/概念名，大小写不敏感子串匹配）即归入
+  definitions:
+  - name: 检索增强生成
+    keywords:
+    - RAG
+    - retrieval
+  - name: 多模态学习
+    keywords:
+    - multimodal
+    - VLM
 
-    4. 不添加任何解释性内容。
-
-    5. 不遗漏原文信息，保持段落顺序。'
+# 图谱配色：按笔记类型着色（蓝=论文、绿=概念、黄=主题地图）
+graphColors:
+  enabled: true
+  # 首次写入 Vault 时的配色说明文件名
+  writeNoteFileName: 图谱配色说明.md
 
 # 任务管理配置
 tasks:
@@ -96,7 +135,7 @@ readingAssets:
   # 是否生成阅读材料（摘要、术语表、问答）
   enabled: true
   # 阅读材料缓存目录
-  cacheDir: .pipeline/core-assets-cache
+  cacheDir: .pipeline/reading-assets-cache
   # 摘要文件名
   summaryFileName: 摘要.md
   # 术语表文件名
@@ -110,7 +149,7 @@ readingAssets:
   # 自定义阅读材料提示词（按需修改，不填使用默认值）
   systemPrompt: '你是严谨的论文阅读助手。
 
-    只根据用户提供的原文和译文生成内容，不要引入外部知识或没有依据的结论。
+    只根据用户提供的原文生成内容，不要引入外部知识或没有依据的结论。
 
     输出必须是简体中文 Markdown。
 
@@ -148,8 +187,7 @@ metadata:
   enrichFromMarkdown: true
   # 在线元数据补全（通过 CrossRef 和 OpenAlex API）
   online:
-    # 默认关闭：开启后会把论文 DOI / 标题发送给 CrossRef、OpenAlex
-    enabled: false
+    enabled: true
     # 数据源列表
     providers:
     - crossref
@@ -157,7 +195,7 @@ metadata:
     # API 请求超时（毫秒）
     timeoutMs: 12000
     # 在线查询缓存目录
-    cacheDir: .pipeline/core-cache
+    cacheDir: .pipeline/metadata-cache
     # CrossRef 请求需要联系邮箱（polite pool）
     email: your-email@example.com
   # 期刊指标（影响因子、分区等）
@@ -167,9 +205,10 @@ metadata:
       path: .pipeline/journal-metrics.sqlite
     # EasyScholar API 集成
     easyScholar:
-      # 默认关闭：需要 EasyScholar SecretKey，开启后会发送期刊名
-      enabled: false
+      enabled: true
       baseUrl: https://www.easyscholar.cc/open/getPublicationRank
+      # API Key（直接填写时优先于下面的环境变量名）
+      # secretKey: xxx
       # API Key 的环境变量名
       secretKeyEnv: EASYSCHOLAR_SECRET_KEY
       timeoutMs: 12000

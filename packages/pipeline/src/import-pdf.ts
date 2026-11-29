@@ -1,12 +1,13 @@
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { AppConfig } from '@pdf2obsidian/core';
-import { autoLinkMarkdown, createReferenceStubs, discoverReferenceAliases, exportNotes, exportObsidianDatabase, extractStructuredReferences, extractWikiLinksFromMarkdown } from '@pdf2obsidian/core';
-import { copyDirectory, copyFileTo, deleteDirectory, deleteFileIfExists, ensureDirectory, findPrimaryMarkdown, pathExists, readTextFile, runMineru, writeJsonFile } from '@pdf2obsidian/core';
-import { createFrontmatter, detectMarkdownLanguage, extractFirstHeading, rewriteMarkdownAssetLinks, sha256File, toSlug } from '@pdf2obsidian/core';
-import { translateMarkdownInChunks, type TranslateMarkdownResult } from '@pdf2obsidian/core';
+import { autoLinkMarkdown, createReferenceStubs, discoverReferenceAliases, exportNotes, exportObsidianDatabase, extractStructuredReferences, extractWikiLinksFromMarkdown, promoteReferenceStubs } from '@pdf2obsidian/core';
+import { applyGraphColorGroups, ensureMocNotes, matchPaperMocs, parseGlossaryConcepts, toMocNoteName, upsertGlossaryNotes } from '@pdf2obsidian/core';
+import { copyDirectory, copyFileTo, deleteDirectory, deleteFileIfExists, ensureDirectory, findPrimaryMarkdown, pathExists, readTextFile, runMineru, truncateFileName, writeJsonFile } from '@pdf2obsidian/core';
+import { createFrontmatter, detectMarkdownLanguage, extractFirstHeading, extractTitleByLanguage, normalizeSuperscriptCitations, rewriteMarkdownAssetLinks, sha256File, toSlug, toTitleSlug } from '@pdf2obsidian/core';
+import { findBilingualPdf } from '@pdf2obsidian/core';
 import { createQualityReport } from '@pdf2obsidian/core';
-import { applyPaperMetadataOverride, createPaperFrontmatter, enrichPaperMetadata, extractPaperMetadata } from '@pdf2obsidian/core';
+import { applyPaperMetadataOverride, enrichPaperMetadata, extractPaperMetadata, formatChineseJournalIndexes } from '@pdf2obsidian/core';
 import { generateReadingAssets, type ReadingAssetResult } from '@pdf2obsidian/core';
 
 export interface ImportPdfInput {
@@ -17,7 +18,7 @@ export interface ImportPdfInput {
   completedSteps?: Set<ImportPipelineStep> | undefined;
 }
 
-export type ImportPipelineStep = 'upload' | 'mineru' | 'normalize' | 'translate' | 'obsidian_export' | 'quality_check';
+export type ImportPipelineStep = 'upload' | 'pair' | 'mineru' | 'normalize' | 'obsidian_export' | 'quality_check';
 export type ImportPipelineStepStatus = 'running' | 'completed' | 'failed' | 'skipped';
 export type ImportPipelineStepCallback = (event: {
   step: ImportPipelineStep;
@@ -27,9 +28,9 @@ export type ImportPipelineStepCallback = (event: {
 
 export const importPipelineSteps = [
   'upload',
+  'pair',
   'mineru',
   'normalize',
-  'translate',
   'obsidian_export',
   'quality_check'
 ] as const satisfies readonly ImportPipelineStep[];
@@ -38,21 +39,24 @@ export interface ImportPdfResult {
   sourceHash: string;
   slug: string;
   originalNotePath: string;
-  translatedNotePath: string;
   indexNotePath: string;
   databaseNotePath?: string | undefined;
   referenceStubCount?: number | undefined;
-  /** 质量报告结论；needs_review 表示产物可用但有警告，需要人工检查 report.json */
-  qualityStatus?: 'completed' | 'needs_review' | undefined;
-  qualityWarningCount?: number | undefined;
+  /** 桩提升：与本论文标题高度相似的参考文献桩被合并并删除的数量 */
+  stubPromotedCount?: number | undefined;
+  /** 配对并复制进论文目录的双语 PDF 文件名 */
+  bilingualPdfName?: string | undefined;
+  /** 上传的其实是双语 PDF，已与原文交换角色 */
+  swapped?: boolean | undefined;
+  glossaryConceptCount?: number | undefined;
+  mocAssignments?: string[] | undefined;
   configSummary?: {
     mineruMode: string;
     mineruBackend: string;
-    translationEnabled: boolean;
-    translationSkipped: boolean;
-    translationProvider?: string;
-    translationModel?: string;
     readingAssetsEnabled: boolean;
+    pairingEnabled: boolean;
+    glossaryEnabled: boolean;
+    mocsEnabled: boolean;
   } | undefined;
 }
 
@@ -65,11 +69,37 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   if (!sourceStats.isFile()) {
     throw new Error(`PDF path is not a file: ${input.pdfPath}`);
   }
-
-  const sourceHash = await sha256File(input.pdfPath);
   await notifyStep(input, 'upload', 'completed');
 
-  const baseName = basename(input.pdfPath, '.pdf');
+  // ── pair ──────────────────────────────────────────────────────
+  // 在 Zotero storage 中寻找与上传 PDF 对应的中英对照 PDF；
+  // 用户误传双语 PDF 时交换角色，后续阶段统一使用 effectivePdfPath（原文）。
+  await notifyStep(input, 'pair', 'running');
+  const pairing = await findBilingualPdf({
+    pdfPath: input.pdfPath,
+    storageDir: input.config.zotero.storageDir,
+    config: input.config.pairing
+  });
+  if (resume.has('pair')) {
+    await notifyStep(input, 'pair', 'skipped', '断点续跑：已有配对结果');
+  } else {
+    await notifyStep(
+      input,
+      'pair',
+      'completed',
+      pairing.bilingualPdfPath
+        ? `已找到双语 PDF：${basename(pairing.bilingualPdfPath)}${pairing.swapped ? '（已自动交换角色）' : ''}`
+        : pairing.warnings[0]
+    );
+  }
+
+  const effectivePdfPath = pairing.originalPdfPath;
+  const bilingualPdfPath = pairing.bilingualPdfPath;
+
+  // sourceHash 基于原文计算：上传原文或双语 PDF 得到相同的解析缓存，不重复消耗 MinerU 配额。
+  const sourceHash = await sha256File(effectivePdfPath);
+
+  const baseName = basename(effectivePdfPath, '.pdf');
   const sourceSlug = toSlug(baseName);
   const hashSlug = sourceHash.replace(/[^a-zA-Z0-9]+/g, '-');
   const runId = `${sourceSlug.slice(0, 15)}-${hashSlug.slice(0, 16)}`;
@@ -77,11 +107,19 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   await ensureDirectory(mineruOutputRoot);
 
   // ── mineru ────────────────────────────────────────────────────
-  if (resume.has('mineru')) {
-    await notifyStep(input, 'mineru', 'skipped', '断点续跑：已有解析产物');
+  // 同一 PDF（内容哈希相同）的解析产物按 runId 缓存，重复导入直接复用，避免消耗 API 配额。
+  let cachedPrimaryMarkdown: string | undefined;
+  try {
+    cachedPrimaryMarkdown = await findPrimaryMarkdown(mineruOutputRoot, 'document');
+  } catch {
+    cachedPrimaryMarkdown = undefined;
+  }
+
+  if (resume.has('mineru') || cachedPrimaryMarkdown) {
+    await notifyStep(input, 'mineru', 'skipped', cachedPrimaryMarkdown ? '复用已有解析产物' : '断点续跑：已有解析产物');
   } else {
     const safePdfPath = join(mineruOutputRoot, 'document.pdf');
-    await copyFileTo(input.pdfPath, safePdfPath);
+    await copyFileTo(effectivePdfPath, safePdfPath);
 
     await notifyStep(input, 'mineru', 'running');
     try {
@@ -109,14 +147,14 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   // ── normalize ─────────────────────────────────────────────────
   // normalize 始终需要运行以定位产物路径（slug 依赖解析结果），但 resume 时可跳过文件复制。
   await notifyStep(input, 'normalize', 'running');
-  const primaryMarkdownPath = await findPrimaryMarkdown(mineruOutputRoot, 'document');
+  const primaryMarkdownPath = cachedPrimaryMarkdown ?? await findPrimaryMarkdown(mineruOutputRoot, 'document');
   const originalMarkdown = await readTextFile(primaryMarkdownPath);
-  const originalTitle = extractFirstHeading(originalMarkdown) ?? baseName;
-  const slug = await resolveUniqueSlug({
-    baseSlug: toSlug(originalTitle) || sourceSlug,
-    documentDirRoot: join(input.config.vault.path, input.config.vault.documentDir),
-    sourceHash
-  });
+  // 语言检测用于标题按文章语言选择和索引页标注。
+  const languageDetection = detectMarkdownLanguage(originalMarkdown);
+  const originalTitle = extractTitleByLanguage(originalMarkdown, languageDetection.language)
+    ?? extractFirstHeading(originalMarkdown) ?? baseName;
+  // 论文目录直接以文章题目命名（清洗非法字符后），可读性优于 slug。
+  const slug = toTitleSlug(originalTitle) || sourceSlug;
 
   const documentRoot = join(input.config.vault.path, input.config.vault.documentDir, slug);
 
@@ -134,6 +172,12 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
     await notifyStep(input, 'normalize', 'completed');
   }
 
+  // 导出前的准备工作（别名发现、元信息在线补全、AI 阅读材料生成）可能耗时数分钟，
+  // 提前进入「写入笔记」运行态，让 Web 端在等待期间显示活动状态而不是停在「整理结构」。
+  if (!resume.has('obsidian_export')) {
+    await notifyStep(input, 'obsidian_export', 'running', '正在生成阅读材料…');
+  }
+
   const linkedOriginalMarkdown = rewriteMarkdownAssetLinks({
     markdown: originalMarkdown,
     noteDirRelativeToVaultRoot: join(input.config.vault.documentDir, slug),
@@ -141,65 +185,39 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
     assetRootFromVault: join(input.config.vault.documentDir, slug, input.config.vault.imageDirName)
   });
 
-  // ── translate ─────────────────────────────────────────────────
-  const languageDetection = detectMarkdownLanguage(linkedOriginalMarkdown);
-  const translationSkipped = languageDetection.language === 'zh-CN' || input.config.translation.enabled === false;
-
-  let translated: TranslateMarkdownResult;
-  if (resume.has('translate')) {
-    await notifyStep(input, 'translate', 'skipped', '断点续跑：已有翻译产物');
-    // 从已有译文文件恢复
-    const existingTranslatedPath = join(documentRoot, `${slug}.zh.md`);
-    if (await pathExists(existingTranslatedPath)) {
-      const existingContent = await readTextFile(existingTranslatedPath);
-      // 去掉 frontmatter 获取正文
-      const bodyMatch = /^---\n[\s\S]*?\n---\n?/.exec(existingContent);
-      translated = { markdown: bodyMatch ? existingContent.slice(bodyMatch[0].length) : existingContent, chunks: [] };
-    } else {
-      translated = { markdown: linkedOriginalMarkdown, chunks: [] };
-    }
-  } else {
-    await notifyStep(input, 'translate', translationSkipped ? 'skipped' : 'running');
-    translated = translationSkipped
-      ? { markdown: linkedOriginalMarkdown, chunks: [] }
-      : await translateMarkdownInChunks({
-        markdown: linkedOriginalMarkdown,
-        title: originalTitle,
-        config: input.config.translation
-      });
-    if (!translationSkipped) {
-      await notifyStep(input, 'translate', 'completed');
-    }
-  }
-
+  // 排除目标：不把本文自己的原文/索引笔记作为双链目标，避免自链。
   const excludeTargets = [
     join(input.config.vault.documentDir, slug, `${slug}.original`),
-    join(input.config.vault.documentDir, slug, `${slug}.zh`),
     join(input.config.vault.documentDir, slug, `${slug}.index`)
   ];
 
+  // 术语概念笔记不参与引用别名发现（避免把 Glossary 词条误判为论文引用标题），
+  // 但参与正文自动双链（术语实体化：概念词首次出现处链接到 Glossary 概念笔记）。
+  const referenceAliasConfig = input.config.glossary.enabled
+    ? {
+      ...input.config.obsidian.autoLink,
+      excludeDirs: [...input.config.obsidian.autoLink.excludeDirs, input.config.glossary.dirName]
+    }
+    : input.config.obsidian.autoLink;
+
   const referenceAliasDiscovery = await discoverReferenceAliases({
-    markdown: [linkedOriginalMarkdown, translated.markdown].join('\n\n'),
+    markdown: linkedOriginalMarkdown,
     vaultPath: input.config.vault.path,
-    config: input.config.obsidian.autoLink,
+    config: referenceAliasConfig,
     excludeTargets
   });
   const autoLinked = await autoLinkMarkdown({
-    markdown: translated.markdown,
+    markdown: linkedOriginalMarkdown,
     vaultPath: input.config.vault.path,
     config: input.config.obsidian.autoLink,
     excludeTargets
   });
-  const translatedBody = autoLinked.markdown;
-  const translatedTitle = translationSkipped
-    ? originalTitle
-    : extractFirstHeading(translatedBody) ?? `${originalTitle} 中文翻译`;
 
   const detectedPaperMetadata = extractPaperMetadata({
     markdown: linkedOriginalMarkdown,
     title: originalTitle,
     slug,
-    pdfPath: input.pdfPath,
+    pdfPath: effectivePdfPath,
     config: input.config.metadata
   });
   const enriched = await enrichPaperMetadata({
@@ -209,56 +227,31 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   const paperMetadata = applyPaperMetadataOverride({
     metadata: enriched.metadata,
     slug,
-    pdfPath: input.pdfPath,
+    pdfPath: effectivePdfPath,
     config: input.config.metadata
   });
-  const paperMetadataForNotes = {
-    ...paperMetadata,
-    translatedTitle,
-    metadataSources: enriched.sources
-  };
-  const paperFrontmatter = createPaperFrontmatter(paperMetadataForNotes);
-
   const createdAt = new Date().toISOString();
-  const originalNote = createFrontmatter({
-    title: originalTitle,
-    ...paperFrontmatter,
-    lang: languageDetection.language,
-    sourceHash,
-    sourcePdf: `./${basename(input.pdfPath)}`,
-    translatedNote: translationSkipped ? undefined : `[[${slug}.zh]]`,
-    indexNote: `[[${slug}.index]]`,
-    createdAt,
-    translationProvider: input.config.translation.provider,
-    translationModel: input.config.translation.model,
-    detectedSourceLanguage: languageDetection.language,
-    translationSkipped
-  }, linkedOriginalMarkdown);
+  const languageLabel = formatDetectedLanguage(languageDetection.language);
+  // 精简中文 frontmatter：只保留标题、作者、年份、期刊、DOI、关键词、语言，其余工具元数据不写入。
+  const paperFrontmatter = createConciseFrontmatter(paperMetadata);
 
-  const translatedNote = createFrontmatter({
-    title: translatedTitle,
+  const originalNote = createFrontmatter({
+    标题: originalTitle,
     ...paperFrontmatter,
-    lang: 'zh-CN',
-    sourceHash,
-    originalNote: `[[${slug}.original]]`,
-    indexNote: `[[${slug}.index]]`,
-    createdAt,
-    translationProvider: input.config.translation.provider,
-    translationModel: input.config.translation.model,
-    detectedSourceLanguage: languageDetection.language,
-    translationSkipped
-  }, translatedBody);
+    语言: languageLabel
+    // 自动双链后的正文再统一引用上标（上标规范化会掩码 [[...]]，必须在双链之后执行）。
+  }, normalizeSuperscriptCitations(autoLinked.markdown));
+
   const actualLinkedReferences = extractWikiLinksFromMarkdown({
-    markdown: [originalNote, translatedNote].join('\n\n'),
+    markdown: originalNote,
     excludeTargets
   });
 
+  // 阅读材料直接基于原文生成中文摘要/术语表/问答；中英对照 PDF 承担对照阅读职责。
   const readingAssets = await generateReadingAssets({
     slug,
     title: originalTitle,
-    translatedTitle,
     originalMarkdown: linkedOriginalMarkdown,
-    translatedMarkdown: translatedBody,
     documentRoot,
     translationConfig: input.config.translation,
     config: input.config.readingAssets,
@@ -266,61 +259,142 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
     createdAt
   });
 
+  // 术语实体化：解析术语表的 [[概念名]] 链接，合并进 Vault 的 Glossary 概念笔记。
+  let concepts: Awaited<ReturnType<typeof parseGlossaryConcepts>> = [];
+  if (input.config.glossary.enabled) {
+    const termsPath = join(documentRoot, input.config.readingAssets.termsFileName);
+    const termsContent = await pathExists(termsPath) ? await readTextFile(termsPath) : '';
+    concepts = parseGlossaryConcepts(termsContent);
+  }
+
+  // MOC 分配：论文关键词、研究领域与术语概念名匹配 MOC 关键词。
+  const mocCorpus = [
+    ...(paperMetadata.keywords ?? []),
+    ...(paperMetadata.fieldsOfStudy ?? []),
+    ...concepts.map((concept) => concept.conceptName),
+    originalTitle
+  ];
+  const mocAssignments = matchPaperMocs(mocCorpus, input.config.mocs);
+
+  const bilingualPdfName = bilingualPdfPath
+    ? truncateFileName(`${baseName}-双语.pdf`, 66)
+    : undefined;
+  const sourcePdfName = truncateFileName(basename(effectivePdfPath), 70);
+
   const indexBody = [
-    `# ${translatedTitle}`,
+    `# ${originalTitle}`,
     '',
     `- 原文：[[${slug}.original]]`,
-    `- ${translationSkipped ? '中文原文' : '译文'}：[[${slug}.zh]]`,
-    `- 来源 PDF：[${basename(input.pdfPath)}](./${basename(input.pdfPath)})`,
-    `- 语言检测：${formatDetectedLanguage(languageDetection.language)}${translationSkipped ? '，已跳过翻译' : ''}`,
+    ...(bilingualPdfName ? [`- 双语对照：[${bilingualPdfName}](./${encodePdfLink(bilingualPdfName)})`] : []),
+    `- 来源 PDF：[${sourcePdfName}](./${encodePdfLink(sourcePdfName)})`,
+    `- 语言检测：${languageLabel}`,
     ...formatReadingAssetLinks(readingAssets),
     '',
     '## 元信息',
     '',
-    ...formatMetadataList(paperMetadataForNotes),
+    ...formatMetadataList(paperMetadata),
     '',
     '## 自动关联',
     '',
+    ...formatMocLinks(mocAssignments),
     ...formatAutoLinkedReferences(actualLinkedReferences, referenceAliasDiscovery.discoveredCount)
   ].join('\n');
 
-  const indexNote = createFrontmatter({
-    title: translatedTitle,
+  const paperTags = uniqueTags([...(paperMetadata.keywords ?? []), ...(paperMetadata.fieldsOfStudy ?? [])]);
+  // 一句话概括：AI 生成的 gist 文本写入索引 frontmatter，供「全部文献 MOC」的 Dataview 表格集中展示。
+  const paperGist = readingAssets.find((asset) => asset.kind === 'gist')?.gist;
+  const indexNoteFrontmatter = {
+    标题: originalTitle,
     ...paperFrontmatter,
-    type: 'index',
-    sourceHash,
-    createdAt
-  }, indexBody);
+    语言: languageLabel,
+    类型: 'paper',
+    ...(paperGist ? { 概括: paperGist } : {}),
+    ...(paperTags.length > 0 ? { 标签: paperTags } : {}),
+    ...(mocAssignments.length > 0 ? { MOC: mocAssignments.map((name) => `[[${toMocNoteName(name)}]]`) } : {})
+  };
+  const indexNote = createFrontmatter(indexNoteFrontmatter, indexBody);
 
   let exportedNotes: Awaited<ReturnType<typeof exportNotes>> | undefined;
+  let referenceStubCount = 0;
+  let stubPromotedCount = 0;
+  let glossaryConceptCount: number | undefined;
 
   // ── obsidian_export ───────────────────────────────────────────
+  // 「运行中」事件已在前置阶段提前发出（生成阅读材料耗时最长，需要尽早显示进度）。
   if (resume.has('obsidian_export')) {
     await notifyStep(input, 'obsidian_export', 'skipped', '断点续跑：已有导出产物');
   } else {
-    await notifyStep(input, 'obsidian_export', 'running');
     exportedNotes = await exportNotes({
       config: input.config,
       slug,
-      pdfPath: input.pdfPath,
+      pdfPath: effectivePdfPath,
+      bilingualPdfPath,
+      bilingualPdfName,
       originalNote,
-      translatedNote,
+      translatedNote: undefined,
       indexNote,
       documentRoot
     });
 
-    // 结构化参考文献：提取并创建桩笔记
-    const structuredRefs = extractStructuredReferences(
-      [linkedOriginalMarkdown, translated.markdown].join('\n\n')
-    );
+    // 桩提升：若参考文献目录中存在与本论文标题高度相似的桩（此前作为引用双链的临时落点），
+    // 把桩的别名与「被引用」反链并入本论文索引笔记并删除桩，避免同一文献在图中出现两个节点。
+    // 失败只告警不阻断：桩提升不是导入的必要环节。
+    try {
+      const stubPromotion = await promoteReferenceStubs({
+        vaultPath: input.config.vault.path,
+        documentDir: input.config.vault.documentDir,
+        referencesDirName: input.config.references.dirName,
+        paperTitle: originalTitle,
+        paperYear: paperMetadata.year,
+        paperIndexPath: join(documentRoot, `${slug}.index.md`)
+      });
+      stubPromotedCount = stubPromotion.promotedCount;
+      if (stubPromotedCount > 0) {
+        await notifyStep(input, 'obsidian_export', 'running',
+          `桩提升：合并 ${stubPromotedCount} 个参考文献桩`);
+      }
+    } catch (error) {
+      console.warn(`桩提升失败（不影响导入）：${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    // 术语概念笔记：多篇论文提到同一概念时自动聚合（图谱以概念为枢纽）。
+    if (input.config.glossary.enabled && concepts.length > 0) {
+      const glossaryResult = await upsertGlossaryNotes({
+        concepts,
+        vaultPath: input.config.vault.path,
+        glossaryDir: input.config.glossary.dirName,
+        paperSlug: slug,
+        paperTitle: originalTitle
+      });
+      glossaryConceptCount = concepts.length;
+      if (glossaryResult.created > 0 || glossaryResult.merged > 0) {
+        await notifyStep(input, 'obsidian_export', 'running',
+          `概念笔记：新建 ${glossaryResult.created}，合并 ${glossaryResult.merged}`);
+      }
+    }
+
+    // MOC 知识地图与图谱配色：幂等生成，不覆盖用户已有内容。
+    await ensureMocNotes({
+      vaultPath: input.config.vault.path,
+      documentDir: input.config.vault.documentDir,
+      config: input.config.mocs
+    });
+    await applyGraphColorGroups({
+      vaultPath: input.config.vault.path,
+      config: input.config.graphColors
+    });
+
+    // 结构化参考文献：提取并创建桩笔记（写入 references.dirName 子目录，避免散落在论文根目录）。
+    const structuredRefs = extractStructuredReferences(linkedOriginalMarkdown);
     const stubResult = await createReferenceStubs({
       references: structuredRefs,
       citingPaperSlug: slug,
-      citingPaperTitle: translatedTitle,
+      citingPaperTitle: originalTitle,
       vaultPath: input.config.vault.path,
-      documentDir: join(input.config.vault.documentDir),
+      documentDir: join(input.config.vault.documentDir, input.config.references.dirName),
       excludeTargets
     });
+    referenceStubCount = stubResult.createdCount;
 
     await notifyStep(input, 'obsidian_export', 'completed',
       stubResult.createdCount > 0
@@ -330,34 +404,27 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   }
 
   // ── quality_check ─────────────────────────────────────────────
-  const reportPath = join(documentRoot, input.config.quality.reportFileName);
-  let qualitySummary: { status: 'completed' | 'needs_review'; warningCount: number } | undefined;
   if (resume.has('quality_check')) {
     await notifyStep(input, 'quality_check', 'skipped', '断点续跑：已有质检报告');
-    qualitySummary = await readQualitySummary(reportPath);
   } else {
     await notifyStep(input, 'quality_check', 'running');
-    const report = await createQualityReport({
+    await createQualityReport({
       originalNotePath: join(documentRoot, `${slug}.original.md`),
-      translatedNotePath: join(documentRoot, `${slug}.zh.md`),
       originalNote,
-      translatedNote,
-      translatedChunks: translated.chunks,
-      translationSkipped,
       detectedSourceLanguage: languageDetection.language,
       autoLinkedReferenceCount: actualLinkedReferences.length,
       discoveredReferenceAliasCount: referenceAliasDiscovery.discoveredCount,
-      metadataFieldCount: Object.keys(paperFrontmatter).length,
+      metadataFieldCount: Object.keys(indexNoteFrontmatter).length,
       metadataSources: enriched.sources,
       metadataWarnings: enriched.warnings,
       metadataCacheHits: enriched.cacheHits,
       readingAssets,
-      reportPath
+      bilingualPdfName: exportedNotes?.bilingualPdfName ?? bilingualPdfName,
+      glossaryConceptCount,
+      mocAssignments,
+      reportPath: join(documentRoot, input.config.quality.reportFileName)
     });
-    qualitySummary = { status: report.status, warningCount: report.warnings.length };
-    await notifyStep(input, 'quality_check', 'completed',
-      report.status === 'needs_review' ? `需复核：${report.warnings.length} 条警告，见 ${input.config.quality.reportFileName}` : undefined
-    );
+    await notifyStep(input, 'quality_check', 'completed');
   }
 
   const databaseNotePath = await exportObsidianDatabase(input.config);
@@ -365,72 +432,32 @@ export async function importPdf(input: ImportPdfInput): Promise<ImportPdfResult>
   await writeJsonFile(join(mineruOutputRoot, 'import-result.json'), {
     sourceHash,
     slug,
-    databaseNotePath
+    databaseNotePath,
+    bilingualPdfName,
+    mocAssignments
   });
 
   return {
     sourceHash,
     slug,
     originalNotePath: exportedNotes?.originalNotePath ?? join(documentRoot, `${slug}.original.md`),
-    translatedNotePath: join(documentRoot, `${slug}.zh.md`),
     indexNotePath: join(documentRoot, `${slug}.index.md`),
     databaseNotePath,
-    qualityStatus: qualitySummary?.status,
-    qualityWarningCount: qualitySummary?.warningCount,
+    referenceStubCount,
+    stubPromotedCount,
+    bilingualPdfName: exportedNotes?.bilingualPdfName ?? bilingualPdfName,
+    swapped: pairing.swapped,
+    glossaryConceptCount,
+    mocAssignments,
     configSummary: {
       mineruMode: input.config.mineru.mode,
       mineruBackend: input.config.mineru.backend,
-      translationEnabled: input.config.translation.enabled !== false,
-      translationSkipped,
-      translationProvider: input.config.translation.provider,
-      translationModel: input.config.translation.model,
-      readingAssetsEnabled: input.config.readingAssets.enabled
+      readingAssetsEnabled: input.config.readingAssets.enabled,
+      pairingEnabled: input.config.pairing.enabled,
+      glossaryEnabled: input.config.glossary.enabled,
+      mocsEnabled: input.config.mocs.enabled
     }
   };
-}
-
-/**
- * 首个标题相同的不同论文会得到相同 slug；normalize 会清空论文目录，
- * 所以目录已属于另一篇论文（索引页 sourceHash 不同）时，给 slug 加内容哈希后缀。
- * 同一篇论文重复导入或续跑时得到的 slug 保持不变。
- */
-async function resolveUniqueSlug(input: {
-  baseSlug: string;
-  documentDirRoot: string;
-  sourceHash: string;
-}): Promise<string> {
-  const owner = await readIndexSourceHash(join(input.documentDirRoot, input.baseSlug, `${input.baseSlug}.index.md`));
-  if (!owner || owner === input.sourceHash) {
-    return input.baseSlug;
-  }
-
-  return `${input.baseSlug}-${input.sourceHash.replace(/^sha256:/, '').slice(0, 8)}`;
-}
-
-async function readIndexSourceHash(indexPath: string): Promise<string | undefined> {
-  if (!(await pathExists(indexPath))) {
-    return undefined;
-  }
-
-  const content = await readTextFile(indexPath);
-  const frontmatter = /^---\n([\s\S]*?)\n---/.exec(content)?.[1] ?? '';
-  return /^sourceHash:\s*["']?([^"'\s]+)/m.exec(frontmatter)?.[1];
-}
-
-async function readQualitySummary(reportPath: string): Promise<{ status: 'completed' | 'needs_review'; warningCount: number } | undefined> {
-  if (!(await pathExists(reportPath))) {
-    return undefined;
-  }
-
-  try {
-    const report = JSON.parse(await readTextFile(reportPath)) as { status?: unknown; warnings?: unknown };
-    if (report.status !== 'completed' && report.status !== 'needs_review') {
-      return undefined;
-    }
-    return { status: report.status, warningCount: Array.isArray(report.warnings) ? report.warnings.length : 0 };
-  } catch {
-    return undefined;
-  }
 }
 
 async function notifyStep(
@@ -440,6 +467,28 @@ async function notifyStep(
   message?: string
 ): Promise<void> {
   await input.onStep?.({ step, status, message });
+}
+
+/**
+ * 精简中文 frontmatter：只保留对阅读和检索有用的论文字段，剔除工具内部元数据。
+ */
+function createConciseFrontmatter(metadata: {
+  title?: string | undefined;
+  authors?: string[] | undefined;
+  year?: number | undefined;
+  journal?: string | undefined;
+  venue?: string | undefined;
+  doi?: string | undefined;
+  keywords?: string[] | undefined;
+}): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  if (metadata.authors?.length) result['作者'] = metadata.authors;
+  if (metadata.year) result['年份'] = metadata.year;
+  const journal = metadata.journal ?? metadata.venue;
+  if (journal) result['期刊'] = journal;
+  if (metadata.doi) result['DOI'] = metadata.doi;
+  if (metadata.keywords?.length) result['关键词'] = metadata.keywords;
+  return result;
 }
 
 function formatMetadataList(metadata: ReturnType<typeof extractPaperMetadata>): string[] {
@@ -467,6 +516,8 @@ function formatMetadataList(metadata: ReturnType<typeof extractPaperMetadata>): 
     ['JCI', formatNullableMetadataValue(metadata.jci)],
     ['JCR 分区', formatNullableMetadataValue(metadata.jcrQuartile)],
     ['中科院分区', formatNullableMetadataValue(metadata.casQuartile)],
+    // 中文期刊没有上面五行所需的数据，等级由这一行体现；不在任何中文目录时整行省略。
+    ['中文收录', formatChineseJournalIndexes(metadata.easyScholarRanks)],
     ['EasyScholar 查询', metadata.easyScholarQueryTried?.join(', ')],
     ['EasyScholar 命中', metadata.easyScholarQueryMatched]
   ];
@@ -505,21 +556,37 @@ function formatAutoLinkedReferences(links: Array<{ text: string; target: string 
   ];
 }
 
-function formatReadingAssetLinks(allAssets: ReadingAssetResult[]): string[] {
-  // 生成失败的阅读材料没有文件，不在索引页放死链。
-  const assets = allAssets.filter((asset) => !asset.failed);
+function formatMocLinks(mocAssignments: string[]): string[] {
+  return mocAssignments.map((name) => `- 主题地图：[[${toMocNoteName(name)}]]`);
+}
+
+function formatReadingAssetLinks(assets: ReadingAssetResult[]): string[] {
   if (assets.length === 0) {
     return [];
   }
 
-  const labels: Record<ReadingAssetResult['kind'], string> = {
+  const labels: Record<Exclude<ReadingAssetResult['kind'], 'gist'>, string> = {
     summary: '摘要',
     terms: '术语表',
     qa: '问答'
   };
 
-  return assets.map((asset) => {
-    const noteName = basename(asset.path, '.md');
-    return `- ${labels[asset.kind]}：[[${noteName}|${labels[asset.kind]}]]`;
-  });
+  // gist 不落盘为笔记，不生成链接条目（文本已写入索引的「概括」字段）。
+  return assets
+    .filter((asset) => asset.kind !== 'gist')
+    .map((asset) => {
+      const kind = asset.kind as Exclude<ReadingAssetResult['kind'], 'gist'>;
+      const noteName = basename(asset.path, '.md');
+      return `- ${labels[kind]}：[[${noteName}|${labels[kind]}]]`;
+    });
+}
+
+// Obsidian 的 Markdown 链接目标不能含未转义空格/括号/#/?（阅读模式按 CommonMark 解析会在空格处截断），
+// 用百分号编码包裹 PDF 文件名：encodeURI 处理空格与中文，再补上它不转义的 ()#?。
+function encodePdfLink(fileName: string): string {
+  return encodeURI(fileName).replace(/[()#?]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function uniqueTags(tags: string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))];
 }

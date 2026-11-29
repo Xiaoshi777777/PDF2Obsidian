@@ -8,6 +8,10 @@ export function TextField({ label, value, placeholder, onChange }: { label: stri
   return <label className="field"><span>{label}</span><input value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} /></label>;
 }
 
+export function TextAreaField({ label, value, placeholder, rows = 4, onChange }: { label: string; value: string; placeholder?: string; rows?: number; onChange: (value: string) => void }) {
+  return <label className="field"><span>{label}</span><textarea rows={rows} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} /></label>;
+}
+
 export function SecretField({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (value: string) => void }) {
   return <label className="field"><span>{label}</span><input type="password" value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} /></label>;
 }

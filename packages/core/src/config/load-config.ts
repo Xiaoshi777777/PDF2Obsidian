@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { dirname, isAbsolute, resolve } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import type { AppConfig } from './types.js';
@@ -86,19 +85,22 @@ const configSchema = z.object({
       preset: translation.preset ?? 'deepseek'
     };
   }, z.object({
-    enabled: z.boolean().default(true),
     provider: z.enum(['openai-compatible', 'ollama']).default('openai-compatible'),
-    preset: z.enum(['deepseek', 'cloudflare', 'openai', 'openrouter', 'custom']).optional(),
+    preset: z.enum(['deepseek', 'siliconflow', 'cloudflare', 'openai', 'openrouter', 'custom']).optional(),
     model: z.string().min(1),
     baseUrl: z.string().min(1),
     apiKeyEnv: z.string().min(1).optional(),
     apiKey: z.string().min(1).optional(),
-    systemPrompt: z.string().min(1),
-    chunkCharLimit: z.number().int().positive().default(24000),
-    cacheDir: z.string().min(1).default('.pipeline/core-cache'),
-    maxRetries: z.number().int().min(1).default(3)
-  }).refine((value) => value.provider === 'ollama' || !value.enabled || Boolean(value.apiKeyEnv || value.apiKey), {
-    message: 'translation.apiKeyEnv or translation.apiKey is required for non-ollama providers when translation is enabled'
+    fallback: z.object({
+      provider: z.enum(['openai-compatible', 'ollama']).default('openai-compatible'),
+      preset: z.enum(['deepseek', 'siliconflow', 'cloudflare', 'openai', 'openrouter', 'custom']).optional(),
+      model: z.string().min(1),
+      baseUrl: z.string().min(1),
+      apiKeyEnv: z.string().min(1).optional(),
+      apiKey: z.string().min(1).optional()
+    }).optional()
+  }).refine((value) => value.provider === 'ollama' || Boolean(value.apiKeyEnv || value.apiKey), {
+    message: 'translation.apiKeyEnv or translation.apiKey is required for non-ollama providers'
   })),
   tasks: z.object({
     stateDir: z.string().min(1).default('.pipeline/tasks'),
@@ -121,7 +123,7 @@ const configSchema = z.object({
     maxRetries: z.number().int().min(1).default(3),
     systemPrompt: z.string().min(1).default([
       '你是严谨的论文阅读助手。',
-      '只根据用户提供的原文和译文生成内容，不要引入外部知识或没有依据的结论。',
+      '只根据用户提供的原文生成内容，不要引入外部知识或没有依据的结论。',
       '输出必须是简体中文 Markdown。',
       '保留必要的英文术语、论文名、方法名和缩写。'
     ].join('\n'))
@@ -135,7 +137,7 @@ const configSchema = z.object({
     maxRetries: 3,
     systemPrompt: [
       '你是严谨的论文阅读助手。',
-      '只根据用户提供的原文和译文生成内容，不要引入外部知识或没有依据的结论。',
+      '只根据用户提供的原文生成内容，不要引入外部知识或没有依据的结论。',
       '输出必须是简体中文 Markdown。',
       '保留必要的英文术语、论文名、方法名和缩写。'
     ].join('\n')
@@ -178,6 +180,53 @@ const configSchema = z.object({
       enabled: true,
       fileName: '数据库.base'
     }
+  }),
+  zotero: z.object({
+    storageDir: z.string().default('')
+  }).default({
+    storageDir: ''
+  }),
+  pairing: z.object({
+    enabled: z.boolean().default(true),
+    markers: z.array(z.string().min(1)).default(['side_by_side', 'dual', 'cut', 'compare', '双语', '对照', 'bilingual', 'zh']),
+    minScore: z.number().min(0).max(1).default(0.5)
+  }).default({
+    enabled: true,
+    markers: ['side_by_side', 'dual', 'cut', 'compare', '双语', '对照', 'bilingual', 'zh'],
+    minScore: 0.5
+  }),
+  glossary: z.object({
+    enabled: z.boolean().default(true),
+    dirName: z.string().min(1).default('Glossary')
+  }).default({
+    enabled: true,
+    dirName: 'Glossary'
+  }),
+  references: z.object({
+    dirName: z.string().min(1).default('参考文献')
+  }).default({
+    dirName: '参考文献'
+  }),
+  mocs: z.object({
+    enabled: z.boolean().default(true),
+    allPapersEnabled: z.boolean().default(true),
+    allPapersFileName: z.string().min(1).default('全部文献 MOC'),
+    definitions: z.array(z.object({
+      name: z.string().min(1),
+      keywords: z.array(z.string().min(1)).default([])
+    })).default([])
+  }).default({
+    enabled: true,
+    allPapersEnabled: true,
+    allPapersFileName: '全部文献 MOC',
+    definitions: []
+  }),
+  graphColors: z.object({
+    enabled: z.boolean().default(true),
+    writeNoteFileName: z.string().min(1).default('图谱配色说明.md')
+  }).default({
+    enabled: true,
+    writeNoteFileName: '图谱配色说明.md'
   }),
   metadata: z.object({
     enrichFromMarkdown: z.boolean().default(true),
@@ -246,42 +295,7 @@ const configSchema = z.object({
 export async function loadConfig(configPath: string): Promise<AppConfig> {
   // AppConfig 是 CLI 和本地 Web 共同依赖的配置边界。
   // 在这里统一做默认值补全和结构校验，避免下游 pipeline 重复兜底。
-  const absoluteConfigPath = resolve(configPath);
-  const raw = await readFile(absoluteConfigPath, 'utf8');
+  const raw = await readFile(configPath, 'utf8');
   const parsed = YAML.parse(raw);
-  return resolveConfigPaths(configSchema.parse(parsed), dirname(absoluteConfigPath));
-}
-
-/**
- * 配置中的相对路径统一按配置文件所在目录解析，
- * 避免 pnpm --filter 等方式改变进程工作目录后，缓存和任务目录落到子包目录里。
- */
-function resolveConfigPaths(config: AppConfig, baseDir: string): AppConfig {
-  const toAbsolute = (value: string): string => (isAbsolute(value) ? value : resolve(baseDir, value));
-
-  return {
-    ...config,
-    vault: { ...config.vault, path: toAbsolute(config.vault.path) },
-    mineru: {
-      ...config.mineru,
-      // 只有写成路径的命令才解析（如 ./.venv-mineru/bin/mineru）；裸命令名继续走 PATH 查找。
-      command: /[\\/]/.test(config.mineru.command) ? toAbsolute(config.mineru.command) : config.mineru.command,
-      outputDir: toAbsolute(config.mineru.outputDir)
-    },
-    translation: { ...config.translation, cacheDir: toAbsolute(config.translation.cacheDir) },
-    tasks: {
-      ...config.tasks,
-      stateDir: toAbsolute(config.tasks.stateDir),
-      inboxDir: toAbsolute(config.tasks.inboxDir)
-    },
-    readingAssets: { ...config.readingAssets, cacheDir: toAbsolute(config.readingAssets.cacheDir) },
-    metadata: {
-      ...config.metadata,
-      online: { ...config.metadata.online, cacheDir: toAbsolute(config.metadata.online.cacheDir) },
-      journalMetrics: {
-        ...config.metadata.journalMetrics,
-        sqlite: { path: toAbsolute(config.metadata.journalMetrics.sqlite.path) }
-      }
-    }
-  };
+  return configSchema.parse(parsed);
 }
