@@ -21,18 +21,18 @@
 
 ## 使用工作流
 
-本人当前的文献阅读主线是：先在 Zotero 中抓取和管理文献，再用 PDF2ZH Desktop 生成英文原文与中文译文的双语 PDF，最后交由本项目解析并沉淀进 Obsidian。
+本人当前的文献阅读主线是：先在 Zotero 中抓取和管理文献，再用 PDF2ZH Desktop 生成英文原文与中文译文的双语 PDF，随后将文献导入本项目。PDF 的 MinerU 解析由本项目的导入流水线调用配置好的 MinerU 服务完成，解析结果再沉淀进 Obsidian。
 
 ```mermaid
 flowchart LR
   A[Zotero 抓取文献] --> B[整理原文 PDF]
   B --> C[PDF2ZH Desktop 翻译]
   C --> D[中英对照 PDF]
-  B --> E[MinerU 解析]
-  E --> F[原文 Markdown]
-  D --> G[Zotero storage 自动配对]
+  B --> E[PDF2Obsidian 导入]
+  D --> F[从 Zotero storage 配对双语 PDF]
+  E --> G[本项目调用 MinerU 解析原文]
   F --> G
-  G --> H[PDF2Obsidian 导入]
+  G --> H[原文 Markdown]
   H --> I[摘要 / 术语 / 问答 / 概括]
   H --> J[术语笔记 / MOC / 参考文献桩]
   H --> K[引用上标 / 自动双链 / Bases]
@@ -43,10 +43,10 @@ flowchart LR
 
 1. 在 Zotero 中抓取文献、补全元数据，并保存英文原文 PDF。
 2. 使用 [PDF2ZH Desktop](https://github.com/AaronGIG/pdf2zh-desktop) 翻译英文 PDF，得到可并排精读的中英对照版；双语文件仍保存在 Zotero 的 storage 目录结构中。
-3. 将原文交给 PDF2Obsidian 导入。程序通过 Zotero storage 配对原文与双语 PDF，再用 MinerU 生成结构化 Markdown。
-4. 自动生成中文摘要、术语表、复习问答和一句话概括，并写入中文 frontmatter、术语概念笔记、MOC、参考文献桩和 Obsidian Bases。
+3. 将原文 PDF 导入 PDF2Obsidian。本项目通过 Zotero storage 配对原文与双语 PDF，并在自身的导入流水线中调用配置好的 MinerU（本地环境或官方 API）解析原文，生成结构化 Markdown。
+4. 本项目再自动生成中文摘要、术语表、复习问答和一句话概括，并写入中文 frontmatter、术语概念笔记、MOC、参考文献桩和 Obsidian Bases。
 
-> 本项目负责 MinerU 解析、双语 PDF 配对、中文阅读材料与 Obsidian 知识网络；PDF2ZH Desktop 专门负责英文文献的机器翻译与双语版生成。
+> 本项目负责调用 MinerU 解析 PDF、双语 PDF 配对、中文阅读材料与 Obsidian 知识网络；PDF2ZH Desktop 专门负责英文文献的机器翻译与双语版生成。
 
 ## 我们的重点能力
 
